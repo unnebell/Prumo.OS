@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -45,3 +46,33 @@ class CompanySettings(models.Model):
             setattr(self, field, value)
         self.theme_mode = 'custom'
         self.save()
+
+
+class UserProfile(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='profile',
+        verbose_name='Usuário',
+    )
+    code = models.CharField('ID do Usuário', max_length=10, unique=True)
+    theme_mode = models.CharField(
+        'Tema', max_length=20, choices=CompanySettings.THEME_CHOICES, default='light'
+    )
+
+    class Meta:
+        ordering = ['code', 'user__username']
+        verbose_name = 'Perfil de Usuário'
+        verbose_name_plural = 'Perfis de Usuários'
+
+    def __str__(self):
+        return f'{self.code} - {self.user.username}'
+
+
+def format_user_label(user):
+    if not user:
+        return '-'
+    profile = getattr(user, 'profile', None)
+    if profile and profile.code:
+        return f'{profile.code} - {user.username}'
+    return user.username

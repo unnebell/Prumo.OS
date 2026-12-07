@@ -1,5 +1,61 @@
 from django import forms
-from .models import CompanySettings
+from django.contrib.auth import get_user_model
+from .models import CompanySettings, UserProfile
+
+User = get_user_model()
+
+
+class LoginForm(forms.Form):
+    identifier = forms.CharField(
+        label='Usuário ou ID',
+        max_length=150,
+        widget=forms.TextInput(attrs={
+            'placeholder': 'Digite seu usuário ou ID',
+            'autofocus': 'autofocus',
+            'autocomplete': 'username',
+        }),
+    )
+    password = forms.CharField(
+        label='Senha',
+        widget=forms.PasswordInput(attrs={
+            'placeholder': 'Digite sua senha',
+            'autocomplete': 'current-password',
+        }),
+    )
+
+
+class CreateUserForm(forms.Form):
+    code = forms.CharField(
+        label='ID',
+        max_length=10,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: 04'}),
+    )
+    username = forms.CharField(
+        label='Usuário',
+        max_length=150,
+        widget=forms.TextInput(attrs={'placeholder': 'Nome de usuário'}),
+    )
+    password = forms.CharField(
+        label='Senha',
+        min_length=4,
+        widget=forms.PasswordInput(attrs={'placeholder': 'Crie uma senha'}),
+    )
+
+    def clean_code(self):
+        code = (self.cleaned_data.get('code') or '').strip()
+        if not code:
+            raise forms.ValidationError('Informe um ID.')
+        if UserProfile.objects.filter(code=code).exists():
+            raise forms.ValidationError('Este ID já está em uso.')
+        return code
+
+    def clean_username(self):
+        username = (self.cleaned_data.get('username') or '').strip()
+        if not username:
+            raise forms.ValidationError('Informe o nome de usuário.')
+        if User.objects.filter(username__iexact=username).exists():
+            raise forms.ValidationError('Este usuário já existe.')
+        return username
 
 
 class CompanySettingsForm(forms.ModelForm):

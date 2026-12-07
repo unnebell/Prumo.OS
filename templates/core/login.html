@@ -1,0 +1,181 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="pt-br" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Entrar — Prumo.OS</title>
+  <link rel="icon" type="image/png" href="{% static 'img/prumo_logo.png' %}">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body class="login-body">
+  <div class="login-theme-corner">
+    <div class="theme-switcher" role="group" aria-label="Tema da tela de login">
+      <button type="button"
+              class="theme-btn active"
+              data-login-theme="light"
+              title="Tema Claro"
+              aria-label="Tema Claro">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2"></path>
+          <path d="M12 20v2"></path>
+          <path d="m4.93 4.93 1.41 1.41"></path>
+          <path d="m17.66 17.66 1.41 1.41"></path>
+          <path d="M2 12h2"></path>
+          <path d="M20 12h2"></path>
+          <path d="m6.34 17.66-1.41 1.41"></path>
+          <path d="m19.07 4.93-1.41 1.41"></path>
+        </svg>
+      </button>
+      <button type="button"
+              class="theme-btn"
+              data-login-theme="dark"
+              title="Tema Escuro"
+              aria-label="Tema Escuro">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <main class="login-shell">
+    <div class="login-card">
+      <div class="login-header">
+        <div class="login-brand">
+          <img src="{% static 'img/prumo_logo.png' %}" alt="Prumo.OS" class="brand-logo">
+          <div>
+            <span class="brand-name" style="color:var(--text);">Prumo.OS</span>
+            <span class="brand-sub" style="color:var(--text-muted);">{{ company_settings.company_name }}</span>
+          </div>
+        </div>
+        <div id="login-user-preview" class="login-user-preview" aria-live="polite" hidden>
+          <span class="login-user-dot"></span>
+          <span id="login-user-preview-text"></span>
+        </div>
+      </div>
+
+      {% if form.non_field_errors %}
+        <div class="alert alert-error" style="margin-bottom:14px;">
+          {% for err in form.non_field_errors %}{{ err }}{% endfor %}
+        </div>
+      {% endif %}
+
+      <form method="post" class="login-form">
+        {% csrf_token %}
+        {% if next_url %}
+          <input type="hidden" name="next" value="{{ next_url }}">
+        {% endif %}
+        <div class="form-group">
+          <label for="{{ form.identifier.id_for_label }}">Usuário ou ID</label>
+          {{ form.identifier }}
+        </div>
+        <div class="form-group">
+          <label for="{{ form.password.id_for_label }}">Senha</label>
+          <div class="password-input-wrap">
+            {{ form.password }}
+            <button type="button"
+                    id="toggle-password-btn"
+                    class="password-toggle-btn"
+                    title="Mostrar senha"
+                    aria-label="Mostrar senha"
+                    aria-pressed="false">
+              <svg id="eye-icon-show" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+              <svg id="eye-icon-hide" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+                <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"></path>
+                <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"></path>
+                <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"></path>
+                <line x1="2" x2="22" y1="2" y2="22"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary login-submit">Entrar</button>
+      </form>
+    </div>
+  </main>
+
+  {{ users_lookup|json_script:"login-users-map" }}
+  <script>
+    (function () {
+      // Troca de tema local apenas na tela de login (não altera nenhum usuário)
+      const themeBtns = document.querySelectorAll('[data-login-theme]');
+      themeBtns.forEach((btn) => {
+        btn.addEventListener('click', function () {
+          const mode = btn.dataset.loginTheme === 'dark' ? 'dark' : 'light';
+          document.documentElement.setAttribute('data-theme', mode);
+          themeBtns.forEach((b) => b.classList.toggle('active', b === btn));
+        });
+      });
+
+      // Botão olho para mostrar/ocultar senha
+      const pwdInput = document.querySelector('[name="password"]');
+      const pwdToggle = document.getElementById('toggle-password-btn');
+      const eyeShow = document.getElementById('eye-icon-show');
+      const eyeHide = document.getElementById('eye-icon-hide');
+      if (pwdInput && pwdToggle && eyeShow && eyeHide) {
+        pwdToggle.addEventListener('click', function () {
+          const showing = pwdInput.type === 'text';
+          pwdInput.type = showing ? 'password' : 'text';
+          eyeShow.hidden = !showing;
+          eyeHide.hidden = showing;
+          pwdToggle.setAttribute('aria-pressed', showing ? 'false' : 'true');
+          pwdToggle.setAttribute('title', showing ? 'Mostrar senha' : 'Ocultar senha');
+          pwdToggle.setAttribute('aria-label', showing ? 'Mostrar senha' : 'Ocultar senha');
+        });
+      }
+
+      // Identificação em tempo real por ID ou usuário
+      const mapEl = document.getElementById('login-users-map');
+      const idInput = document.querySelector('[name="identifier"]');
+      const previewBox = document.getElementById('login-user-preview');
+      const previewText = document.getElementById('login-user-preview-text');
+      if (!mapEl || !idInput || !previewBox || !previewText) return;
+
+      let usersMap = {};
+      try {
+        usersMap = JSON.parse(mapEl.textContent || '{}');
+      } catch (e) {
+        usersMap = {};
+      }
+
+      const byUsername = {};
+      Object.entries(usersMap).forEach(([code, name]) => {
+        byUsername[name.toLowerCase()] = { code, name };
+      });
+
+      const updateUserPreview = () => {
+        const val = (idInput.value || '').trim();
+        if (!val) {
+          previewBox.hidden = true;
+          previewBox.classList.remove('not-found');
+          return;
+        }
+        if (Object.prototype.hasOwnProperty.call(usersMap, val)) {
+          previewText.textContent = `${val} · ${usersMap[val]}`;
+          previewBox.classList.remove('not-found');
+          previewBox.hidden = false;
+          return;
+        }
+        const match = byUsername[val.toLowerCase()];
+        if (match) {
+          previewText.textContent = `${match.code} · ${match.name}`;
+          previewBox.classList.remove('not-found');
+          previewBox.hidden = false;
+          return;
+        }
+        previewText.textContent = 'Usuário não encontrado';
+        previewBox.classList.add('not-found');
+        previewBox.hidden = false;
+      };
+
+      idInput.addEventListener('input', updateUserPreview);
+      updateUserPreview();
+    })();
+  </script>
+</body>
+</html>

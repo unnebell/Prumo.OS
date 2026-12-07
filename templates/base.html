@@ -1,14 +1,15 @@
 {% load static %}
 <!DOCTYPE html>
 <html lang="pt-br"
-      data-theme="{{ company_settings.theme_mode }}"
-      {% if company_settings.theme_mode == 'custom' %}
+      data-theme="{{ active_theme }}"
+      {% if active_theme == 'custom' %}
       style="--custom-primary: {{ company_settings.primary_color }}; --custom-secondary: {{ company_settings.secondary_color }}; --custom-bg: {{ company_settings.background_color }}; --custom-text: {{ company_settings.text_color }};"
       {% endif %}>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Prumo.OS — Propostas Técnicas e Comerciais{% endblock %}</title>
+  <link rel="icon" type="image/png" href="{% static 'img/prumo_logo.png' %}">
   <link rel="stylesheet" href="{% static 'css/style.css' %}">
   {% block extra_css %}{% endblock %}
 </head>
@@ -16,7 +17,7 @@
   <div class="app-shell">
     <aside class="sidebar no-print">
       <div class="brand">
-        <div class="brand-mark">P</div>
+        <img src="{% static 'img/prumo_logo.png' %}" alt="Prumo.OS" class="brand-logo brand-logo-sidebar">
         <div>
           <span class="brand-name">Prumo.OS</span>
           <span class="brand-sub">{{ company_settings.company_name }}</span>
@@ -26,18 +27,29 @@
         <a class="nav-link {% if request.resolver_match.app_name == 'core' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'core:dashboard' %}">
           Início
         </a>
-        <a class="nav-link {% if request.resolver_match.app_name == 'proposals' %}active{% endif %}" href="{% url 'proposals:list' %}">
+        <a class="nav-link {% if request.resolver_match.app_name == 'proposals' and request.resolver_match.url_name != 'logs' %}active{% endif %}" href="{% url 'proposals:list' %}">
           Propostas
+        </a>
+        <a class="nav-link {% if request.resolver_match.app_name == 'proposals' and request.resolver_match.url_name == 'logs' %}active{% endif %}" href="{% url 'proposals:logs' %}">
+          Logs
         </a>
         <a class="nav-link {% if request.resolver_match.app_name == 'clients' %}active{% endif %}" href="{% url 'clients:list' %}">
           Clientes
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'users' %}active{% endif %}" href="{% url 'core:users' %}">
+          Usuários
         </a>
         <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'core:settings' %}">
           Empresa & Temas
         </a>
       </nav>
       <div class="sidebar-footer">
-        Tema ativo: <strong>{{ company_settings.get_theme_mode_display }}</strong>
+        {% if request.user.is_authenticated %}
+          <div style="margin-bottom:6px;">
+            Usuário: <strong>{% if request.user.profile %}{{ request.user.profile.code }} - {% endif %}{{ request.user.username }}</strong>
+          </div>
+        {% endif %}
+        Tema ativo: <strong>{{ active_theme_label }}</strong>
       </div>
     </aside>
 
@@ -48,11 +60,42 @@
           <form method="post" action="{% url 'core:switch_theme' %}" class="theme-switcher">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <button type="submit" name="theme_mode" value="light" class="theme-btn {% if company_settings.theme_mode == 'light' %}active{% endif %}">Claro</button>
-            <button type="submit" name="theme_mode" value="dark" class="theme-btn {% if company_settings.theme_mode == 'dark' %}active{% endif %}">Escuro</button>
-            <button type="submit" name="theme_mode" value="custom" class="theme-btn {% if company_settings.theme_mode == 'custom' %}active{% endif %}">Personalizado</button>
+            <button type="submit"
+                    name="theme_mode"
+                    value="light"
+                    class="theme-btn {% if active_theme == 'light' %}active{% endif %}"
+                    title="Tema Claro"
+                    aria-label="Tema Claro">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2"></path>
+                <path d="M12 20v2"></path>
+                <path d="m4.93 4.93 1.41 1.41"></path>
+                <path d="m17.66 17.66 1.41 1.41"></path>
+                <path d="M2 12h2"></path>
+                <path d="M20 12h2"></path>
+                <path d="m6.34 17.66-1.41 1.41"></path>
+                <path d="m19.07 4.93-1.41 1.41"></path>
+              </svg>
+            </button>
+            <button type="submit"
+                    name="theme_mode"
+                    value="dark"
+                    class="theme-btn {% if active_theme == 'dark' %}active{% endif %}"
+                    title="Tema Escuro"
+                    aria-label="Tema Escuro">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+              </svg>
+            </button>
           </form>
-          <a href="{% url 'proposals:create' %}" class="btn btn-primary btn-sm">+ Nova Proposta</a>
+          {% if request.user.is_authenticated %}
+            <span class="user-pill">{% if request.user.profile %}{{ request.user.profile.code }} - {% endif %}{{ request.user.username }}</span>
+            <form method="post" action="{% url 'core:logout' %}" style="margin:0;">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm">Sair</button>
+            </form>
+          {% endif %}
         </div>
       </header>
 

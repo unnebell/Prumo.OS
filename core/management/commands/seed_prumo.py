@@ -1,17 +1,17 @@
-from datetime import date
-from decimal import Decimal
+from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 
-from clients.models import Client
-from core.models import CompanySettings
-from proposals.models import (
-    DEFAULT_COMPOSITION_TEXT,
-    DEFAULT_IMPORTANT_NOTES,
-    DEFAULT_INTRO_TEXT,
-    NormPreset,
-    Proposal,
-    ProposalItem,
-)
+from core.models import CompanySettings, UserProfile
+from proposals.models import NormPreset
+
+User = get_user_model()
+
+FIXED_USERS_DATA = [
+    ('00', 'Silvio', '@Silvio2026', True),
+    ('01', 'Marcilene', '@Marcilene2026', False),
+    ('02', 'Kauã', '@Kauã2026', False),
+    ('03', 'Solange', '@Solange2026', False),
+]
 
 
 NORM_NBR_7199 = '- ABNT NBR 7199 - Vidros na Construção Civil – Projeto, execução e aplicações.'
@@ -96,10 +96,10 @@ NORM_PRESETS_DATA = [
 
 
 class Command(BaseCommand):
-    help = 'Popula o Prumo.OS com configurações iniciais, normas ABNT e proposta exemplo.'
+    help = 'Popula o Prumo.OS com configurações iniciais e pré-definições de normas ABNT.'
 
     def handle(self, *args, **options):
-        company = CompanySettings.get_solo()
+        CompanySettings.get_solo()
 
         for order, slug, name, norms_text in NORM_PRESETS_DATA:
             NormPreset.objects.update_or_create(
@@ -111,61 +111,21 @@ class Command(BaseCommand):
                 },
             )
 
-        # Cliente e Proposta exemplo (260K_26)
-        client, _ = Client.objects.get_or_create(
-            name='SR. IGOR FLORENZANO',
-            defaults={
-                'building_or_reference': 'VILLAGE MOON, APT 702',
-                'address': 'AV. VISC. DE SOUZA FRANCO, 625',
-                'neighborhood': 'UMARIZAL',
-                'city': 'BELÉM',
-                'state': 'PA',
-            },
-        )
-
-        proposal, p_created = Proposal.objects.get_or_create(
-            reference_code='260K_26',
-            defaults={
-                'client': client,
-                'title': 'FORNECIMENTO DE BOX',
-                'city': company.default_city,
-                'issue_date': date(2026, 10, 13),
-                'status': 'sent',
-                'intro_text': DEFAULT_INTRO_TEXT,
-                'regulatory_norms': '\n'.join([
-                    NORM_NBR_7199,
-                    NORM_NBR_10821,
-                ]),
-                'technical_composition': DEFAULT_COMPOSITION_TEXT,
-                'important_notes': DEFAULT_IMPORTANT_NOTES,
-                'entry_percent': Decimal('50.00'),
-                'cash_discount_percent': Decimal('5.00'),
-                'custom_cash_value': Decimal('7260.00'),
-                'material_deadline_days': 20,
-                'installation_deadline_days': 15,
-                'validity_days': 5,
-                'table_title': 'Esquadrias',
-                'has_dimensions_columns': True,
-            },
-        )
-        if p_created:
-            ProposalItem.objects.create(
-                proposal=proposal,
-                order=1,
-                width=Decimal('1.400'),
-                height=Decimal('1.900'),
-                quantity=1,
-                description='Fornecimento e instalação de Box Modelo Nobre, vidro temperado incolor 8mm com película de segurança.',
-                total_price=Decimal('4130.00'),
+        for code, username, raw_password, is_admin in FIXED_USERS_DATA:
+            user_obj, created = User.objects.get_or_create(
+                username=username,
+                defaults={
+                    'is_staff': is_admin,
+                    'is_superuser': is_admin,
+                    'is_active': True,
+                },
             )
-            ProposalItem.objects.create(
-                proposal=proposal,
-                order=2,
-                width=Decimal('1.000'),
-                height=Decimal('1.900'),
-                quantity=1,
-                description='Fornecimento e instalação de Box Modelo Nobre, vidro temperado incolor 8mm com película de segurança.',
-                total_price=Decimal('3520.00'),
+            if created or not user_obj.has_usable_password():
+                user_obj.set_password(raw_password)
+                user_obj.save()
+            UserProfile.objects.update_or_create(
+                user=user_obj,
+                defaults={'code': code},
             )
 
         self.stdout.write(self.style.SUCCESS('Seed do Prumo.OS executado com sucesso!'))

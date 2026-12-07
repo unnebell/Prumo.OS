@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+
+{% block title %}Usuários — Prumo.OS{% endblock %}
+{% block topbar_title %}Usuários do Sistema{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Usuários e Acessos</h1>
+    <p class="page-subtitle">Usuários ativos para criação de propostas e registro nos logs de auditoria.</p>
+  </div>
+</div>
+
+<div class="card">
+  <h2 class="card-title">Adicionar Novo Usuário</h2>
+  {% if form.errors %}
+    <div class="alert alert-error" style="margin-bottom:14px;">
+      {% for field, errs in form.errors.items %}
+        {% for err in errs %}<div>{{ err }}</div>{% endfor %}
+      {% endfor %}
+    </div>
+  {% endif %}
+  <form method="post" class="form-grid-4">
+    {% csrf_token %}
+    <div class="form-group">
+      <label for="{{ form.code.id_for_label }}">ID</label>
+      {{ form.code }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.username.id_for_label }}">Usuário</label>
+      {{ form.username }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.password.id_for_label }}">Senha</label>
+      {{ form.password }}
+    </div>
+    <div class="form-group">
+      <button type="submit" class="btn btn-primary">+ Adicionar Usuário</button>
+    </div>
+  </form>
+</div>
+
+<div class="card">
+  <h2 class="card-title">Usuários Cadastrados ({{ users|length }})</h2>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Usuário</th>
+          <th>Propostas Criadas</th>
+          <th>Último Acesso</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td><strong>{{ u.profile.code|default:"-" }}</strong></td>
+            <td>
+              {{ u.username }}
+              {% if u.pk == request.user.pk %}
+                <span class="badge badge-approved" style="margin-left:6px;">Você</span>
+              {% endif %}
+            </td>
+            <td><span class="badge">{{ u.proposals_created }}</span></td>
+            <td>{{ u.last_login|date:"d/m/Y H:i"|default:"Nunca acessou" }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
