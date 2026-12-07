@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
@@ -104,7 +105,7 @@ class Proposal(models.Model):
     ]
 
     reference_code = models.CharField(
-        'Nº de Referência', max_length=50, unique=True, help_text='Ex.: 260K_26'
+        'Nº de Referência', max_length=50, unique=True
     )
     client = models.ForeignKey(
         Client, on_delete=models.PROTECT, related_name='proposals', verbose_name='Cliente'
@@ -164,6 +165,23 @@ class Proposal(models.Model):
 
     table_title = models.CharField('Título da Tabela', max_length=100, default='Esquadrias')
     has_dimensions_columns = models.BooleanField('Exibir Largura, Altura e m²?', default=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_proposals',
+        verbose_name='Criado por',
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_proposals',
+        verbose_name='Atualizado por',
+    )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -282,3 +300,44 @@ class ProposalItem(models.Model):
 
     def __str__(self):
         return f'Item {self.order} - {self.proposal.reference_code}'
+
+
+class ProposalLog(models.Model):
+    ACTION_CHOICES = [
+        ('created', 'Criada'),
+        ('updated', 'Atualizada'),
+        ('duplicated', 'Duplicada'),
+        ('deleted', 'Excluída'),
+    ]
+
+    proposal = models.ForeignKey(
+        Proposal,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='logs',
+        verbose_name='Proposta',
+    )
+    proposal_reference = models.CharField('Referência', max_length=50)
+    proposal_title = models.CharField('Título', max_length=200, blank=True)
+    client_name = models.CharField('Cliente', max_length=200, blank=True)
+    action = models.CharField('Ação', max_length=20, choices=ACTION_CHOICES)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='proposal_logs',
+        verbose_name='Usuário',
+    )
+    user_label = models.CharField('Usuário (Registro)', max_length=150)
+    details = models.CharField('Detalhes', max_length=255, blank=True)
+    created_at = models.DateTimeField('Data / Hora', auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        verbose_name = 'Log de Proposta'
+        verbose_name_plural = 'Logs de Propostas'
+
+    def __str__(self):
+        return f'{self.get_action_display()} - {self.proposal_reference} ({self.user_label})'

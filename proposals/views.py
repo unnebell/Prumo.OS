@@ -1,6 +1,7 @@
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
+from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse, JsonResponse
@@ -10,7 +11,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from clients.models import Client
-from core.models import CompanySettings
+from core.models import CompanySettings, format_user_label
 
 from .forms import ProposalForm
 from .models import (
@@ -22,6 +23,7 @@ from .models import (
     NormPreset,
     Proposal,
     ProposalItem,
+    ProposalLog,
 )
 from .services import (
     format_brl,
@@ -113,10 +115,32 @@ def _sync_proposal_items(proposal, request_post):
         seq += 1
 
 
+User = get_user_model()
+
+
+def _record_proposal_log(request, action, proposal=None, reference='', title='', client_name='', details=''):
+    actor = request.user if getattr(request, 'user', None) and request.user.is_authenticated else None
+    ProposalLog.objects.create(
+        proposal=proposal if action != 'deleted' else None,
+        proposal_reference=reference or (proposal.reference_code if proposal else ''),
+        proposal_title=title or (proposal.title if proposal else ''),
+        client_name=client_name or (proposal.client.name if proposal and proposal.client_id else ''),
+        action=action,
+        user=actor,
+        user_label=format_user_label(actor),
+        details=details,
+    )
+
+
 def proposal_list(request):
     query = request.GET.get('q', '').strip()
     status = request.GET.get('status', '').strip()
-    proposals = Proposal.objects.select_related('client').prefetch_related('items').all()
+    user_id = request.GET.get('user', '').strip()
+    proposals = (
+        Proposal.objects.select_related('client', 'created_by', 'created_by__profile', 'updated_by', 'updated_by__profile')
+        .prefetch_related('items')
+        .all()
+    )
     if query:
         proposals = proposals.filter(
             Q(reference_code__icontains=query)
@@ -125,6 +149,9 @@ def proposal_list(request):
         )
     if status:
         proposals = proposals.filter(status=status)
+    if user_id and user_id.isdigit():
+        proposals = proposals.filter(created_by_id=int(user_id))
+    users_list = User.objects.select_related('profile').order_by('profile__code', 'username')
     return render(
         request,
         'proposals/proposal_list.html',
@@ -132,7 +159,40 @@ def proposal_list(request):
             'proposals': proposals,
             'query': query,
             'selected_status': status,
+            'selected_user': user_id,
+            'users_list': users_list,
             'status_choices': Proposal.STATUS_CHOICES,
+        },
+    )
+
+
+def proposal_logs(request):
+    query = request.GET.get('q', '').strip()
+    action = request.GET.get('action', '').strip()
+    user_id = request.GET.get('user', '').strip()
+    logs = ProposalLog.objects.select_related('proposal', 'user', 'user__profile').all()
+    if query:
+        logs = logs.filter(
+            Q(proposal_reference__icontains=query)
+            | Q(proposal_title__icontains=query)
+            | Q(client_name__icontains=query)
+            | Q(user_label__icontains=query)
+        )
+    if action:
+        logs = logs.filter(action=action)
+    if user_id and user_id.isdigit():
+        logs = logs.filter(user_id=int(user_id))
+    users_list = User.objects.select_related('profile').order_by('profile__code', 'username')
+    return render(
+        request,
+        'proposals/proposal_logs.html',
+        {
+            'logs': logs[:200],
+            'query': query,
+            'selected_action': action,
+            'selected_user': user_id,
+            'action_choices': ProposalLog.ACTION_CHOICES,
+            'users_list': users_list,
         },
     )
 
@@ -174,8 +234,12 @@ def proposal_create(request):
             with transaction.atomic():
                 proposal = form.save(commit=False)
                 proposal.client = _resolve_or_create_client(form, request.POST)
+                if request.user.is_authenticated:
+                    proposal.created_by = request.user
+                    proposal.updated_by = request.user
                 proposal.save()
                 _sync_proposal_items(proposal, request.POST)
+                _record_proposal_log(request, 'created', proposal=proposal)
             messages.success(request, f'Proposta "{proposal.reference_code}" salva com sucesso.')
             return redirect('proposals:preview', pk=proposal.pk)
     else:
@@ -227,8 +291,11 @@ def proposal_edit(request, pk):
             with transaction.atomic():
                 proposal = form.save(commit=False)
                 proposal.client = _resolve_or_create_client(form, request.POST)
+                if request.user.is_authenticated:
+                    proposal.updated_by = request.user
                 proposal.save()
                 _sync_proposal_items(proposal, request.POST)
+                _record_proposal_log(request, 'updated', proposal=proposal)
             messages.success(request, f'Proposta "{proposal.reference_code}" atualizada.')
             return redirect('proposals:preview', pk=proposal.pk)
     else:
@@ -269,27 +336,47 @@ def proposal_import_spreadsheet(request):
 
 @require_POST
 def proposal_duplicate(request, pk):
-    original = get_object_or_404(Proposal, pk=pk)
+    original = get_object_or_404(Proposal.objects.select_related('client'), pk=pk)
+    source_ref = original.reference_code
     with transaction.atomic():
         items_copy = list(original.items.all())
         original.pk = None
         original.reference_code = _next_reference_code()
         original.status = 'draft'
         original.issue_date = timezone.localdate()
+        if request.user.is_authenticated:
+            original.created_by = request.user
+            original.updated_by = request.user
         original.save()
         for item in items_copy:
             item.pk = None
             item.proposal = original
             item.save()
+        _record_proposal_log(
+            request,
+            'duplicated',
+            proposal=original,
+            details=f'Duplicada a partir de {source_ref}',
+        )
     messages.success(request, f'Proposta duplicada como "{original.reference_code}".')
     return redirect('proposals:edit', pk=original.pk)
 
 
 @require_POST
 def proposal_delete(request, pk):
-    proposal = get_object_or_404(Proposal, pk=pk)
+    proposal = get_object_or_404(Proposal.objects.select_related('client'), pk=pk)
     ref = proposal.reference_code
-    proposal.delete()
+    title = proposal.title
+    client_name = proposal.client.name if proposal.client_id else ''
+    with transaction.atomic():
+        _record_proposal_log(
+            request,
+            'deleted',
+            reference=ref,
+            title=title,
+            client_name=client_name,
+        )
+        proposal.delete()
     messages.success(request, f'Proposta "{ref}" excluída.')
     next_url = request.POST.get('next', '').strip()
     if next_url and url_has_allowed_host_and_scheme(

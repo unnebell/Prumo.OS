@@ -6,6 +6,7 @@ app_name = 'proposals'
 urlpatterns = [
     path('', views.proposal_list, name='list'),
     path('nova/', views.proposal_create, name='create'),
+    path('logs/', views.proposal_logs, name='logs'),
     path('importar-planilha/', views.proposal_import_spreadsheet, name='import_spreadsheet'),
     path('<int:pk>/editar/', views.proposal_edit, name='edit'),
     path('<int:pk>/preview/', views.proposal_preview, name='preview'),

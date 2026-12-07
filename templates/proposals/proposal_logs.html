@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+
+{% block title %}Logs de Auditoria — Prumo.OS{% endblock %}
+{% block topbar_title %}Logs de Propostas{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Logs de Atividades</h1>
+    <p class="page-subtitle">Histórico de quem criou, atualizou, duplicou ou excluiu cada proposta.</p>
+  </div>
+  <div class="actions-row">
+    <a href="{% url 'proposals:list' %}" class="btn">Ver Propostas</a>
+  </div>
+</div>
+
+<div class="card">
+  <form method="get" class="actions-row" style="margin-bottom:14px;">
+    <input type="text" name="q" value="{{ query }}" placeholder="Buscar por referência, cliente ou usuário..." class="input-inline" style="max-width:300px;">
+    <select name="action" class="input-inline" style="max-width:170px;">
+      <option value="">Todas as ações</option>
+      {% for key, label in action_choices %}
+        <option value="{{ key }}" {% if selected_action == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}
+    </select>
+    <select name="user" class="input-inline" style="max-width:210px;">
+      <option value="">Todos os usuários</option>
+      {% for u in users_list %}
+        <option value="{{ u.pk }}" {% if selected_user == u.pk|stringformat:"s" %}selected{% endif %}>
+          {% if u.profile %}{{ u.profile.code }} - {% endif %}{{ u.username }}
+        </option>
+      {% endfor %}
+    </select>
+    <button type="submit" class="btn">Filtrar</button>
+    {% if query or selected_action or selected_user %}
+      <a href="{% url 'proposals:logs' %}" class="btn">Limpar</a>
+    {% endif %}
+  </form>
+
+  {% if logs %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Data / Hora</th>
+            <th>Ação</th>
+            <th>Referência</th>
+            <th>Título</th>
+            <th>Cliente</th>
+            <th>Usuário</th>
+            <th>Detalhes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in logs %}
+            <tr>
+              <td style="white-space:nowrap;">{{ log.created_at|date:"d/m/Y H:i" }}</td>
+              <td><span class="badge badge-{{ log.action }}">{{ log.get_action_display }}</span></td>
+              <td>
+                {% if log.proposal %}
+                  <a href="{% url 'proposals:preview' log.proposal.pk %}"><strong>{{ log.proposal_reference }}</strong></a>
+                {% else %}
+                  <strong>{{ log.proposal_reference }}</strong>
+                {% endif %}
+              </td>
+              <td>{{ log.proposal_title|default:"-" }}</td>
+              <td>{{ log.client_name|default:"-" }}</td>
+              <td><strong>{{ log.user_label }}</strong></td>
+              <td>{{ log.details|default:"-" }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Nenhum registro de atividade encontrado.</p>
+  {% endif %}
+</div>
+{% endblock %}
