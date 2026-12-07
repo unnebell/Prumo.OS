@@ -1,0 +1,312 @@
+.preview-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.a4-workspace {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  padding-bottom: 36px;
+}
+
+#a4-pages-container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+}
+
+.a4-page,
+.a4-sheet-fallback {
+  width: 210mm;
+  height: 297mm;
+  background: #ffffff;
+  color: #111111;
+  padding: 10mm 10mm 11mm;
+  box-shadow: 0 8px 28px rgba(15, 23, 42, 0.16);
+  font-family: "Calibri", "Arial", sans-serif;
+  font-size: 10pt;
+  line-height: 1.38;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  page-break-after: always;
+  break-after: page;
+}
+
+.a4-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+.a4-sheet-fallback {
+  height: auto;
+  min-height: 297mm;
+}
+
+.a4-page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  border-bottom: 0;
+  margin-bottom: 8px;
+  padding-bottom: 2px;
+  flex-shrink: 0;
+}
+
+.a4-ref {
+  font-size: 11pt;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.a4-page-num {
+  font-size: 9.5pt;
+  font-weight: 700;
+  color: #334155;
+}
+
+.a4-page-body {
+  flex: 0 0 auto;
+}
+
+.a4-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 10px;
+}
+
+.a4-logo-box {
+  width: 115px;
+  flex-shrink: 0;
+  text-align: center;
+}
+
+.a4-logo-box img {
+  max-width: 100%;
+  max-height: 88px;
+  object-fit: contain;
+}
+
+.a4-logo-fallback {
+  border: 2px solid #1e3a8a;
+  color: #1e3a8a;
+  padding: 12px 8px;
+  font-weight: 800;
+  font-size: 11pt;
+  letter-spacing: 0.05em;
+}
+
+.a4-client-box {
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1.35;
+}
+
+.a4-date {
+  margin: 10px 0 12px;
+}
+
+.a4-doc-title {
+  font-weight: 700;
+  text-decoration: underline;
+  text-transform: uppercase;
+  margin-bottom: 8px;
+}
+
+.a4-section-title {
+  font-weight: 700;
+  text-decoration: underline;
+  margin: 12px 0 6px;
+}
+
+.a4-section-underline {
+  font-weight: 700;
+  text-decoration: underline;
+  margin: 10px 0 4px;
+}
+
+.a4-paragraph {
+  margin: 0 0 6px;
+  white-space: pre-line;
+  text-align: justify;
+}
+
+.a4-norm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 4px;
+  text-align: left;
+}
+
+.a4-norm-dash {
+  flex-shrink: 0;
+  font-weight: 600;
+}
+
+.a4-norm-text {
+  flex: 1;
+}
+
+.a4-intro {
+  text-indent: 12.5mm;
+}
+
+.a4-note-item {
+  font-size: 9.5pt;
+  line-height: 1.0;
+  margin: 0 0 1pt;
+  text-align: justify;
+}
+
+.a4-payment-item {
+  margin: 0 0 7px;
+  line-height: 1.48;
+}
+
+.a4-payment-sub {
+  margin: 0 0 6px 20px;
+  line-height: 1.48;
+}
+
+.a4-table-block {
+  margin: 14px 0 18px;
+}
+
+.a4-page-body > .a4-table-block:first-child {
+  margin-top: 4px;
+}
+
+.a4-scope-compact {
+  line-height: 1.24;
+}
+
+.a4-scope-compact .a4-header {
+  margin-bottom: 6px;
+}
+
+.a4-scope-compact .a4-date {
+  margin: 6px 0 7px;
+}
+
+.a4-scope-compact .a4-doc-title {
+  margin-bottom: 5px;
+}
+
+.a4-scope-compact .a4-section-title {
+  margin: 7px 0 3px;
+}
+
+.a4-scope-compact .a4-section-underline {
+  margin: 6px 0 2px;
+}
+
+.a4-scope-compact .a4-paragraph {
+  margin-bottom: 3px;
+}
+
+.a4-scope-compact .a4-norm-item {
+  margin-bottom: 2px;
+}
+
+.a4-scope-compact .a4-payment-item {
+  margin-bottom: 3px;
+  line-height: 1.3;
+}
+
+.a4-scope-compact .a4-payment-sub {
+  margin-bottom: 3px;
+  line-height: 1.3;
+}
+
+.a4-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.2pt;
+}
+
+.a4-table th,
+.a4-table td {
+  border: 1px solid #111111;
+  padding: 5px 7px;
+  vertical-align: middle;
+}
+
+.a4-table .a4-table-banner {
+  text-align: center;
+  font-weight: 700;
+  color: #1e3a8a;
+  background: #f1f5f9;
+  font-size: 10.5pt;
+}
+
+.a4-table th {
+  text-align: center;
+  font-weight: 700;
+}
+
+.a4-center { text-align: center; }
+.a4-right { text-align: right; white-space: nowrap; }
+
+.a4-signatures {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 56px;
+  margin-top: 48px;
+  width: 100%;
+  page-break-inside: avoid;
+}
+
+.a4-sig-col {
+  width: 220px;
+  text-align: center;
+}
+
+.a4-sig-line {
+  border-top: 1px solid #111111;
+  padding-top: 5px;
+  font-weight: 700;
+  text-align: center;
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+  .no-print,
+  .sidebar,
+  .topbar,
+  .messages-list {
+    display: none !important;
+  }
+  .content {
+    padding: 0 !important;
+    max-width: none !important;
+  }
+  .a4-workspace,
+  #a4-pages-container {
+    gap: 0;
+    padding: 0;
+  }
+  .a4-page {
+    width: 210mm;
+    height: 297mm;
+    margin: 0;
+    padding: 10mm 10mm 11mm;
+    box-shadow: none;
+  }
+}

@@ -1,0 +1,929 @@
+(function () {
+  // Preview em tempo real na tela de configurações de tema
+  const themeForm = document.getElementById('company-settings-form');
+  if (themeForm) {
+    const updatePreviewTheme = (e) => {
+      const modeSelect = themeForm.querySelector('[name="theme_mode"]');
+      if (e && e.target && e.target.matches('input[type="color"]') && modeSelect) {
+        modeSelect.value = 'custom';
+      }
+      const mode = modeSelect?.value || 'light';
+      document.documentElement.setAttribute('data-theme', mode);
+      const customBg = themeForm.querySelector('[name="background_color"]')?.value;
+      const customText = themeForm.querySelector('[name="text_color"]')?.value;
+      const customPrimary = themeForm.querySelector('[name="primary_color"]')?.value;
+      const customSecondary = themeForm.querySelector('[name="secondary_color"]')?.value;
+      if (mode === 'custom') {
+        document.documentElement.style.setProperty('--custom-bg', customBg);
+        document.documentElement.style.setProperty('--custom-text', customText);
+        document.documentElement.style.setProperty('--custom-primary', customPrimary);
+        document.documentElement.style.setProperty('--custom-secondary', customSecondary);
+      }
+    };
+    themeForm.addEventListener('input', updatePreviewTheme);
+    themeForm.addEventListener('change', updatePreviewTheme);
+  }
+
+  // Tabela dinâmica de itens da Proposta + cálculo de m² e totais
+  const itemsBody = document.getElementById('proposal-items-body');
+  const addItemBtn = document.getElementById('add-proposal-item-btn');
+  const dimToggle = document.querySelector('[name="has_dimensions_columns"]');
+
+  function parseBrNumber(raw) {
+    if (!raw) return 0;
+    const str = String(raw).trim().replace(/\s/g, '');
+    if (!str) return 0;
+    const normalized = str.includes(',') ? str.replace(/\./g, '').replace(',', '.') : str;
+    const val = parseFloat(normalized);
+    return Number.isFinite(val) ? Math.max(0, val) : 0;
+  }
+
+  function formatBr(val) {
+    return Math.max(0, val).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  const integerOnlySelector =
+    '[data-integer-only], [name="entry_percent"], [name="cash_discount_percent"], [name="default_entry_percent"], [name="default_cash_discount_percent"]';
+
+  // Impede valores negativos em todos os campos numéricos e decimais nos campos inteiros
+  document.addEventListener('keydown', function (e) {
+    if (
+      e.target.matches(integerOnlySelector) &&
+      (e.key === '.' || e.key === ',' || e.key === 'e' || e.key === 'E' || e.key === '+' || e.key === 'Decimal')
+    ) {
+      e.preventDefault();
+      return;
+    }
+    if (
+      (e.target.matches('input[type="number"]') ||
+        e.target.matches('[name="item_width[]"], [name="item_height[]"], [name="item_price[]"], [name="item_price_m2[]"]')) &&
+      (e.key === '-' || e.key === 'Subtract')
+    ) {
+      e.preventDefault();
+    }
+  });
+
+  // Formatação automática de milhar (padrão brasileiro: 1.250,00)
+  function formatThousandsString(rawVal, decimalsOnBlur) {
+    let str = String(rawVal || '').trim().replace(/\s/g, '').replace(/-/g, '');
+    if (!str) return '';
+    // Mantém apenas dígitos, pontos e vírgulas
+    str = str.replace(/[^0-9.,]/g, '');
+    if (!str) return '';
+
+    let intPart = '';
+    let decPart = null;
+    if (str.includes(',')) {
+      const idx = str.indexOf(',');
+      intPart = str.slice(0, idx).replace(/\./g, '');
+      decPart = str.slice(idx + 1).replace(/[.,]/g, '');
+    } else {
+      const dotParts = str.split('.');
+      if (dotParts.length === 2 && dotParts[1].length > 0 && dotParts[1].length !== 3) {
+        intPart = dotParts[0];
+        decPart = dotParts[1];
+      } else {
+        intPart = str.replace(/\./g, '');
+      }
+    }
+
+    intPart = intPart.replace(/^0+(?=\d)/, '') || '0';
+    const intFormatted = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+    if (decimalsOnBlur !== null && decimalsOnBlur !== undefined) {
+      const decNorm = (decPart || '').padEnd(decimalsOnBlur, '0').slice(0, decimalsOnBlur);
+      return decimalsOnBlur > 0 ? `${intFormatted},${decNorm}` : intFormatted;
+    }
+    return decPart !== null ? `${intFormatted},${decPart}` : intFormatted;
+  }
+
+  function getThousandsDecimals(el) {
+    if (el.dataset.thousands) return parseInt(el.dataset.thousands, 10);
+    if (el.matches('[name="item_width[]"], [name="item_height[]"]')) return 3;
+    if (el.matches('[name="item_price[]"], [name="item_price_m2[]"], [name="custom_cash_value"]')) return 2;
+    return null;
+  }
+
+  const thousandsSelector =
+    '[data-thousands], [name="item_width[]"], [name="item_height[]"], [name="item_price[]"], [name="item_price_m2[]"], [name="custom_cash_value"]';
+
+  document.addEventListener('input', function (e) {
+    if (e.target.matches(integerOnlySelector)) {
+      const raw = e.target.value;
+      if (raw === '') return;
+      let digits = raw.replace(/\D/g, '');
+      if (digits === '') {
+        e.target.value = '';
+        return;
+      }
+      digits = digits.replace(/^0+(?=\d)/, '');
+      const minVal = e.target.min !== '' ? parseInt(e.target.min, 10) : 0;
+      const maxVal = e.target.max !== '' ? parseInt(e.target.max, 10) : 100;
+      let num = parseInt(digits, 10);
+      if (num < minVal) num = minVal;
+      if (maxVal !== null && num > maxVal) num = maxVal;
+      const nextVal = String(num);
+      if (e.target.value !== nextVal) {
+        e.target.value = nextVal;
+      }
+      return;
+    }
+    if (e.target.matches('input[type="number"]')) {
+      const raw = e.target.value;
+      if (raw === '') return;
+      const minVal = e.target.min !== '' ? parseFloat(e.target.min) : 0;
+      const maxVal = e.target.max !== '' ? parseFloat(e.target.max) : null;
+      let num = parseFloat(raw);
+      if (Number.isFinite(num)) {
+        if (num < minVal) e.target.value = String(minVal);
+        if (maxVal !== null && num > maxVal) e.target.value = String(maxVal);
+      }
+    }
+    if (e.target.matches(thousandsSelector)) {
+      const oldVal = e.target.value;
+      const formatted = formatThousandsString(oldVal, null);
+      if (oldVal !== formatted) {
+        e.target.value = formatted;
+      }
+    }
+  });
+
+  document.addEventListener('blur', function (e) {
+    if (e.target.matches && e.target.matches(thousandsSelector)) {
+      const raw = e.target.value.trim();
+      if (raw) {
+        const decimals = getThousandsDecimals(e.target);
+        e.target.value = formatThousandsString(raw, decimals);
+      }
+      recalculateProposal(e.target);
+    }
+  }, true);
+
+  // Cálculo em tempo real das datas previstas em dias úteis (Material, Instalação e Validade)
+  function addBusinessDaysJs(startDate, businessDays) {
+    const result = new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate());
+    let left = Math.max(0, parseInt(businessDays || '0', 10) || 0);
+    while (left > 0) {
+      result.setDate(result.getDate() + 1);
+      const day = result.getDay();
+      if (day !== 0 && day !== 6) {
+        left -= 1;
+      }
+    }
+    return result;
+  }
+
+  function formatDateBrJs(dateObj) {
+    return dateObj.toLocaleDateString('pt-BR');
+  }
+
+  function updateDeadlinePreviews() {
+    const valPreview = document.getElementById('validity-date-preview');
+    const matPreview = document.getElementById('material-date-preview');
+    const instPreview = document.getElementById('installation-date-preview');
+    if (!valPreview && !matPreview && !instPreview) return;
+
+    const issueVal = document.querySelector('[name="issue_date"]')?.value;
+    const valDays = Math.max(0, parseInt(document.querySelector('[name="validity_days"]')?.value || '0', 10) || 0);
+    const matDays = Math.max(0, parseInt(document.querySelector('[name="material_deadline_days"]')?.value || '0', 10) || 0);
+    const instDays = Math.max(0, parseInt(document.querySelector('[name="installation_deadline_days"]')?.value || '0', 10) || 0);
+
+    let baseDate = new Date();
+    if (issueVal && /^\d{4}-\d{2}-\d{2}$/.test(issueVal)) {
+      const [y, m, d] = issueVal.split('-').map(Number);
+      baseDate = new Date(y, m - 1, d);
+    }
+
+    const valDate = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + valDays);
+    const matDate = addBusinessDaysJs(baseDate, matDays);
+    const instDate = addBusinessDaysJs(matDate, instDays);
+
+    if (valPreview) {
+      valPreview.textContent = `Válida até: ${formatDateBrJs(valDate)} (${valDays} dias)`;
+    }
+    if (matPreview) {
+      matPreview.textContent = `${matDays} dias úteis após o aceite.`;
+    }
+    if (instPreview) {
+      instPreview.textContent = `${instDays} dias úteis após recebimento de material, de acordo com o cronograma da obra e vãos prontos.`;
+    }
+  }
+
+  document.querySelector('[name="issue_date"]')?.addEventListener('input', updateDeadlinePreviews);
+  document.querySelector('[name="validity_days"]')?.addEventListener('input', updateDeadlinePreviews);
+  document.querySelector('[name="material_deadline_days"]')?.addEventListener('input', updateDeadlinePreviews);
+  document.querySelector('[name="installation_deadline_days"]')?.addEventListener('input', updateDeadlinePreviews);
+  updateDeadlinePreviews();
+
+  // Modalidade da Introdução (fornecimento e instalação / somente fornecimento / somente instalação)
+  const introTextarea = document.querySelector('[name="intro_text"]');
+  const modalityBtns = document.querySelectorAll('.intro-modality-chip');
+  if (introTextarea && modalityBtns.length > 0) {
+    const modalityRegex = /(fornecimento\s+e\s+instala[cç][aã]o|somente\s+fornecimento|somente\s+instala[cç][aã]o|\{\{\s*modalidade_servico\s*\}\})/i;
+    const defaultIntroBase =
+      'Atendendo à vossa solicitação, segue nossa proposta técnica e comercial para {MOD} de esquadrias de acordo com os projetos e planilhas anexo a esta proposta, assim como estabelece as Normas da ABNT – Associação Brasileira de Normas Técnica.';
+
+    const syncModalityButtons = (forcedModality) => {
+      const text = (introTextarea.value || '').toLowerCase();
+      let selectedValue = forcedModality ? forcedModality.toLowerCase() : null;
+      if (!selectedValue) {
+        const match = text.match(/(somente\s+fornecimento|somente\s+instala[cç][aã]o|fornecimento\s+e\s+instala[cç][aã]o)/i);
+        selectedValue = match ? match[1].toLowerCase() : null;
+      }
+
+      modalityBtns.forEach((btn) => {
+        const mod = (btn.dataset.introModality || '').toLowerCase();
+        const isActive = Boolean(selectedValue && mod === selectedValue);
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+    };
+
+    syncModalityButtons();
+    introTextarea.addEventListener('input', () => syncModalityButtons());
+
+    modalityBtns.forEach((btn) => {
+      btn.addEventListener('click', function () {
+        const chosen = btn.dataset.introModality;
+        const current = introTextarea.value || '';
+        if (!current.trim()) {
+          introTextarea.value = defaultIntroBase.replace('{MOD}', chosen);
+        } else if (modalityRegex.test(current)) {
+          introTextarea.value = current.replace(modalityRegex, chosen);
+        } else {
+          introTextarea.value = `${current.trim()}\n\nModalidade: ${chosen}.`;
+        }
+        syncModalityButtons(chosen);
+      });
+    });
+  }
+
+  // Autocompletar endereço caso escolha um cliente já cadastrado no datalist (mantendo digitação livre)
+  const clientNameInput = document.querySelector('[name="client_name"]');
+  const clientDatalist = document.getElementById('clients-datalist');
+  if (clientNameInput && clientDatalist) {
+    clientNameInput.addEventListener('change', function () {
+      const val = clientNameInput.value.trim().toLowerCase();
+      if (!val) return;
+      const match = Array.from(clientDatalist.options).find(
+        (opt) => (opt.value || '').trim().toLowerCase() === val
+      );
+      if (!match) return;
+      const setIfEmpty = (fieldName, dataVal) => {
+        const el = document.querySelector(`[name="${fieldName}"]`);
+        if (el && !el.value.trim() && dataVal) {
+          el.value = dataVal;
+        }
+      };
+      setIfEmpty('client_building', match.dataset.building);
+      setIfEmpty('client_address', match.dataset.address);
+      setIfEmpty('client_neighborhood', match.dataset.neighborhood);
+      setIfEmpty('client_city', match.dataset.city);
+      setIfEmpty('client_state', match.dataset.state);
+    });
+  }
+
+  // Pré-definições de Normas ABNT por tópico do projeto (sem duplicar normas e sem auto-selecionar outros tópicos)
+  const normsTextarea = document.querySelector('[name="regulatory_norms"]');
+  const normPresetBtns = document.querySelectorAll('[data-norm-preset]');
+  if (normsTextarea && normPresetBtns.length > 0) {
+    const splitLines = (txt) =>
+      (txt || '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+    const getNormKey = (line) => {
+      const m = (line || '').match(/ABNT\s+NBR\s+(\d+)/i);
+      if (m) return `NBR_${m[1]}`;
+      return (line || '').toLowerCase().replace(/^[-•\s]+/, '');
+    };
+
+    const dedupeLines = (lines) => {
+      const seen = new Set();
+      const result = [];
+      lines.forEach((line) => {
+        const k = getNormKey(line);
+        if (!seen.has(k)) {
+          seen.add(k);
+          result.push(line);
+        }
+      });
+      return result;
+    };
+
+    const selectedSlugs = new Set();
+
+    const renderNormChipStates = () => {
+      let activeCount = 0;
+      normPresetBtns.forEach((btn) => {
+        const isActive = selectedSlugs.has(btn.dataset.normPreset);
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+        if (isActive) activeCount += 1;
+      });
+      const normsCounter = document.querySelector('[data-norms-count]');
+      if (normsCounter) {
+        normsCounter.textContent = `${activeCount} selecionado${activeCount === 1 ? '' : 's'}`;
+      }
+    };
+
+    // Garante deduplicação inicial caso haja normas repetidas no texto salvo
+    const initialLines = splitLines(normsTextarea.value);
+    const dedupedInitial = dedupeLines(initialLines);
+    if (dedupedInitial.length !== initialLines.length) {
+      normsTextarea.value = dedupedInitial.join('\n');
+    }
+
+    // Na carga inicial, identifica apenas o conjunto mínimo de tópicos que cobre as normas já presentes
+    const initialKeys = new Set(dedupedInitial.map(getNormKey));
+    const coveredKeys = new Set();
+    const btnsBySizeDesc = Array.from(normPresetBtns).sort(
+      (a, b) => splitLines(b.dataset.norms).length - splitLines(a.dataset.norms).length
+    );
+    btnsBySizeDesc.forEach((btn) => {
+      const presetKeys = splitLines(btn.dataset.norms).map(getNormKey);
+      const allPresent = presetKeys.length > 0 && presetKeys.every((k) => initialKeys.has(k));
+      const addsNew = presetKeys.some((k) => !coveredKeys.has(k));
+      if (allPresent && addsNew) {
+        selectedSlugs.add(btn.dataset.normPreset);
+        presetKeys.forEach((k) => coveredKeys.add(k));
+      }
+    });
+    renderNormChipStates();
+
+    normsTextarea.addEventListener('input', function () {
+      const currentKeys = new Set(splitLines(normsTextarea.value).map(getNormKey));
+      let changed = false;
+      normPresetBtns.forEach((btn) => {
+        const slug = btn.dataset.normPreset;
+        if (!selectedSlugs.has(slug)) return;
+        const presetKeys = splitLines(btn.dataset.norms).map(getNormKey);
+        if (presetKeys.length === 0 || !presetKeys.every((k) => currentKeys.has(k))) {
+          selectedSlugs.delete(slug);
+          changed = true;
+        }
+      });
+      if (changed) {
+        renderNormChipStates();
+      }
+    });
+
+    normPresetBtns.forEach((btn) => {
+      btn.addEventListener('click', function () {
+        const slug = btn.dataset.normPreset;
+        const presetLines = splitLines(btn.dataset.norms);
+        let currentLines = dedupeLines(splitLines(normsTextarea.value));
+
+        if (selectedSlugs.has(slug)) {
+          selectedSlugs.delete(slug);
+          const keepOtherActive = new Set();
+          normPresetBtns.forEach((other) => {
+            if (selectedSlugs.has(other.dataset.normPreset)) {
+              splitLines(other.dataset.norms).forEach((l) => keepOtherActive.add(getNormKey(l)));
+            }
+          });
+          const keysToRemove = new Set(presetLines.map(getNormKey));
+          currentLines = currentLines.filter((l) => {
+            const k = getNormKey(l);
+            return !keysToRemove.has(k) || keepOtherActive.has(k);
+          });
+        } else {
+          selectedSlugs.add(slug);
+          const existingKeys = new Set(currentLines.map(getNormKey));
+          presetLines.forEach((l) => {
+            const k = getNormKey(l);
+            if (!existingKeys.has(k)) {
+              currentLines.push(l);
+              existingKeys.add(k);
+            }
+          });
+        }
+
+        normsTextarea.value = currentLines.join('\n');
+        renderNormChipStates();
+      });
+    });
+  }
+
+  // Construtor guiado de Composição / Especificações Técnicas (painel minimalista em 3 abas + filtro)
+  const compTextarea = document.querySelector('[name="technical_composition"]');
+  const compChips = document.querySelectorAll('.comp-chip');
+  const compTabBtns = document.querySelectorAll('[data-comp-tab]');
+  const compPanes = document.querySelectorAll('[data-comp-pane]');
+  const lineFilterTabs = document.querySelectorAll('[data-line-filter]');
+
+  if (compTabBtns.length > 0) {
+    compTabBtns.forEach((tab) => {
+      tab.addEventListener('click', function () {
+        const target = tab.dataset.compTab;
+        compTabBtns.forEach((t) => t.classList.toggle('active', t === tab));
+        compPanes.forEach((pane) => pane.classList.toggle('active', pane.dataset.compPane === target));
+      });
+    });
+  }
+
+  if (lineFilterTabs.length > 0) {
+    lineFilterTabs.forEach((tab) => {
+      tab.addEventListener('click', function () {
+        const filter = tab.dataset.lineFilter;
+        lineFilterTabs.forEach((t) => t.classList.toggle('active', t === tab));
+        document.querySelectorAll('[data-line-cat]').forEach((chip) => {
+          const show = filter === 'all' || chip.dataset.lineCat === filter;
+          chip.style.display = show ? '' : 'none';
+        });
+      });
+    });
+  }
+
+  if (compTextarea && compChips.length > 0) {
+    const updateCompCounts = () => {
+      const counts = { linha: 0, acabamento: 0, acessorios: 0 };
+      compChips.forEach((chip) => {
+        if (!chip.classList.contains('active')) return;
+        const g = chip.dataset.compGroup;
+        if (g === 'hydro' || g === 'system' || g === 'box') counts.linha += 1;
+        else if (g === 'finish_type' || g === 'finish_color') counts.acabamento += 1;
+        else if (g === 'accessory') counts.acessorios += 1;
+      });
+      Object.entries(counts).forEach(([key, val]) => {
+        const badge = document.querySelector(`[data-comp-count="${key}"]`);
+        if (badge) badge.textContent = String(val);
+      });
+    };
+
+    const syncCompChips = () => {
+      const text = (compTextarea.value || '').toLowerCase();
+      compChips.forEach((chip) => {
+        const val = (chip.dataset.compValue || '').toLowerCase();
+        const isActive = Boolean(val && text.includes(val));
+        chip.classList.toggle('active', isActive);
+        chip.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      });
+      updateCompCounts();
+    };
+
+    const rebuildCompositionText = () => {
+      const hydroSelected = [];
+      const systemSelected = [];
+      const boxSelected = [];
+      const finishTypes = [];
+      const finishColors = [];
+      const accessories = [];
+
+      compChips.forEach((chip) => {
+        if (!chip.classList.contains('active')) return;
+        const group = chip.dataset.compGroup;
+        const val = chip.dataset.compValue;
+        if (group === 'hydro') hydroSelected.push(val);
+        else if (group === 'system') systemSelected.push(val);
+        else if (group === 'box') boxSelected.push(val);
+        else if (group === 'finish_type') finishTypes.push(val);
+        else if (group === 'finish_color') finishColors.push(val);
+        else if (group === 'accessory') accessories.push(val);
+      });
+
+      const line1Parts = [];
+      if (hydroSelected.length > 0) {
+        line1Parts.push(`Alumínio Hydro linha ${hydroSelected.join(', ')}`);
+      }
+      if (systemSelected.length > 0) {
+        line1Parts.push(systemSelected.join(', '));
+      }
+      if (boxSelected.length > 0) {
+        line1Parts.push(boxSelected.join(', '));
+      }
+      const line1 = line1Parts.length > 0 ? line1Parts.join(' / ') : 'A definir';
+
+      const finishTypeStr = finishTypes.join(' / ');
+      const finishColorStr = finishColors.join(', ');
+      let line2 = 'A definir';
+      if (finishTypeStr && finishColorStr) {
+        line2 = `${finishTypeStr} - ${finishColorStr}`;
+      } else if (finishTypeStr || finishColorStr) {
+        line2 = finishTypeStr || finishColorStr;
+      }
+
+      const line3 = accessories.length > 0 ? accessories.join(', ') : 'A definir';
+
+      compTextarea.value = [
+        `1. Linha Especificada Utilizada: ${line1}.`,
+        `2. Acabamento Superficial: ${line2}.`,
+        `3. Acessórios Utilizados: ${line3}.`,
+      ].join('\n');
+      updateCompCounts();
+    };
+
+    syncCompChips();
+    compTextarea.addEventListener('input', syncCompChips);
+
+    compChips.forEach((chip) => {
+      chip.addEventListener('click', function () {
+        const nextState = !chip.classList.contains('active');
+        chip.classList.toggle('active', nextState);
+        chip.setAttribute('aria-pressed', nextState ? 'true' : 'false');
+        rebuildCompositionText();
+      });
+    });
+  }
+
+  function recalculateProposal(changedTarget) {
+    if (!itemsBody) return;
+    let grandTotal = 0;
+    let grandArea = 0;
+    itemsBody.querySelectorAll('tr').forEach(function (tr, idx) {
+      const orderInput = tr.querySelector('[name="item_order[]"]');
+      if (orderInput && !orderInput.value) orderInput.value = idx + 1;
+
+      const w = parseBrNumber(tr.querySelector('[name="item_width[]"]')?.value);
+      const h = parseBrNumber(tr.querySelector('[name="item_height[]"]')?.value);
+      const q = Math.max(1, parseInt(tr.querySelector('[name="item_qty[]"]')?.value || '1', 10) || 1);
+      const area = (w > 0 && h > 0) ? Math.round(w * h * q * 100) / 100 : 0;
+      const areaCell = tr.querySelector('.item-area-display');
+      if (areaCell) {
+        areaCell.textContent = area > 0 ? formatBr(area) : '-';
+      }
+
+      const unitInput = tr.querySelector('[name="item_price_m2[]"]');
+      const priceInput = tr.querySelector('[name="item_price[]"]');
+
+      if (unitInput && priceInput) {
+        if (changedTarget === unitInput) {
+          tr.dataset.priceSource = 'unit';
+          if (area > 0) {
+            const unitVal = parseBrNumber(unitInput.value);
+            priceInput.value = unitInput.value.trim()
+              ? formatBr(Math.round(unitVal * area * 100) / 100)
+              : '';
+          }
+        } else if (changedTarget === priceInput) {
+          tr.dataset.priceSource = 'total';
+          if (area > 0) {
+            const totalVal = parseBrNumber(priceInput.value);
+            unitInput.value = (priceInput.value.trim() && totalVal > 0)
+              ? formatBr(totalVal / area)
+              : '';
+          } else {
+            unitInput.value = '';
+          }
+        } else if (tr.dataset.priceSource === 'unit' && unitInput.value.trim() !== '') {
+          if (area > 0) {
+            const unitVal = parseBrNumber(unitInput.value);
+            priceInput.value = formatBr(Math.round(unitVal * area * 100) / 100);
+          }
+        } else if (document.activeElement !== unitInput) {
+          const totalVal = parseBrNumber(priceInput.value);
+          unitInput.value = (area > 0 && totalVal > 0) ? formatBr(totalVal / area) : '';
+        }
+      }
+
+      grandTotal += parseBrNumber(priceInput?.value);
+      grandArea += area;
+    });
+
+    const rawEntryPct = document.querySelector('[name="entry_percent"]')?.value;
+    const entryPct = rawEntryPct !== undefined && rawEntryPct !== ''
+      ? Math.max(0, Math.min(100, parseInt(rawEntryPct, 10) || 0))
+      : 50;
+    const installments = Math.max(1, parseInt(document.querySelector('[name="installments_count"]')?.value || '1', 10) || 1);
+    const rawDiscPct = document.querySelector('[name="cash_discount_percent"]')?.value;
+    const discPct = rawDiscPct !== undefined && rawDiscPct !== ''
+      ? Math.max(0, Math.min(100, parseInt(rawDiscPct, 10) || 0))
+      : 5;
+    const customCashRaw = document.querySelector('[name="custom_cash_value"]')?.value;
+
+    const entryVal = grandTotal * (entryPct / 100);
+    const remVal = Math.max(0, grandTotal - entryVal);
+
+    const totalEl = document.getElementById('live-total-display');
+    const avgM2El = document.getElementById('live-avg-m2-display');
+    const entryLabelEl = document.getElementById('live-entry-label');
+    const entryEl = document.getElementById('live-entry-display');
+    const cashEl = document.getElementById('live-cash-display');
+    if (totalEl) totalEl.textContent = 'R$ ' + formatBr(grandTotal);
+    if (avgM2El) {
+      avgM2El.textContent = (grandArea > 0 && grandTotal > 0) ? 'R$ ' + formatBr(grandTotal / grandArea) : '-';
+    }
+    if (entryEl) {
+      if (entryPct <= 0) {
+        if (entryLabelEl) entryLabelEl.textContent = 'Parcelado:';
+        const vezWord = installments === 1 ? 'vez' : 'vezes';
+        entryEl.textContent = `${installments} ${vezWord} de R$ ${formatBr(grandTotal / installments)}`;
+      } else {
+        if (entryLabelEl) entryLabelEl.textContent = 'Entrada:';
+        entryEl.textContent = installments > 1
+          ? `R$ ${formatBr(entryVal)} (+ ${installments}x de R$ ${formatBr(remVal / installments)})`
+          : 'R$ ' + formatBr(entryVal);
+      }
+    }
+    if (cashEl) {
+      const cashVal = customCashRaw && String(customCashRaw).trim() !== ''
+        ? parseBrNumber(customCashRaw)
+        : Math.max(0, grandTotal * (1 - Math.min(100, discPct) / 100));
+      cashEl.textContent = 'R$ ' + formatBr(cashVal);
+    }
+  }
+
+  function toggleDimensionColumns() {
+    if (!dimToggle) return;
+    const show = dimToggle.checked;
+    document.querySelectorAll('.dim-col').forEach(function (el) {
+      el.style.display = show ? '' : 'none';
+    });
+  }
+
+  function createProposalItemRow(itemData) {
+    const nextOrder = itemData?.order ?? (itemsBody.querySelectorAll('tr').length + 1);
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="${nextOrder}" min="1"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="1,400" data-thousands="3" inputmode="decimal"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="1,900" data-thousands="3" inputmode="decimal"></td>
+      <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="${itemData?.quantity ?? 1}" min="1"></td>
+      <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
+      <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço"></textarea></td>
+      <td class="dim-col col-unit-m2"><input type="text" class="input-inline input-unit-m2" name="item_price_m2[]" placeholder="0,00" data-thousands="2" inputmode="decimal" title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)"></td>
+      <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal"></td>
+      <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
+    `;
+    if (itemData) {
+      tr.querySelector('[name="item_width[]"]').value = itemData.width || '';
+      tr.querySelector('[name="item_height[]"]').value = itemData.height || '';
+      tr.querySelector('[name="item_desc[]"]').value = itemData.description || '';
+      tr.querySelector('[name="item_price[]"]').value = itemData.total_price || '0,00';
+    }
+    return tr;
+  }
+
+  function applyImportedItems(items) {
+    if (!itemsBody || !Array.isArray(items) || items.length === 0) return;
+    // Remove linha única vazia inicial antes de preencher os itens importados
+    const rows = Array.from(itemsBody.querySelectorAll('tr'));
+    if (rows.length === 1) {
+      const desc = rows[0].querySelector('[name="item_desc[]"]')?.value?.trim() || '';
+      const price = rows[0].querySelector('[name="item_price[]"]')?.value?.trim() || '';
+      if (!desc && !price) {
+        rows[0].remove();
+      }
+    }
+    items.forEach((item) => {
+      itemsBody.appendChild(createProposalItemRow(item));
+    });
+    toggleDimensionColumns();
+    recalculateProposal();
+  }
+
+  async function postSpreadsheetImport(url, formData) {
+    const csrf = document.querySelector('[name="csrfmiddlewaretoken"]')?.value || '';
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'X-CSRFToken': csrf },
+      body: formData,
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      alert(data.error || 'Erro ao importar planilha.');
+      return;
+    }
+    if (!data.items || data.items.length === 0) {
+      alert('Nenhum item válido encontrado na planilha ou texto colado.');
+      return;
+    }
+    applyImportedItems(data.items);
+  }
+
+  if (itemsBody) {
+    itemsBody.addEventListener('input', function (e) {
+      recalculateProposal(e.target);
+    });
+    document.querySelector('[name="entry_percent"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="installments_count"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="cash_discount_percent"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="custom_cash_value"]')?.addEventListener('input', recalculateProposal);
+
+    if (addItemBtn) {
+      addItemBtn.addEventListener('click', function () {
+        itemsBody.appendChild(createProposalItemRow());
+        toggleDimensionColumns();
+        recalculateProposal();
+      });
+    }
+
+    const importFileInput = document.getElementById('import-spreadsheet-file');
+    if (importFileInput) {
+      importFileInput.addEventListener('change', async function () {
+        const file = importFileInput.files?.[0];
+        if (!file) return;
+        const fd = new FormData();
+        fd.append('file', file);
+        await postSpreadsheetImport(importFileInput.dataset.importUrl, fd);
+        importFileInput.value = '';
+      });
+    }
+
+    const pasteBtn = document.getElementById('paste-spreadsheet-btn');
+    const pasteBox = document.getElementById('paste-spreadsheet-box');
+    const pasteTextarea = document.getElementById('paste-spreadsheet-textarea');
+    const applyPasteBtn = document.getElementById('apply-pasted-spreadsheet-btn');
+    const closePasteBtn = document.getElementById('close-paste-box-btn');
+
+    if (pasteBtn && pasteBox) {
+      pasteBtn.addEventListener('click', async function () {
+        let clipText = '';
+        if (navigator.clipboard && navigator.clipboard.readText) {
+          try {
+            clipText = await navigator.clipboard.readText();
+          } catch (err) {
+            clipText = '';
+          }
+        }
+        if (clipText && clipText.trim()) {
+          const fd = new FormData();
+          fd.append('raw_text', clipText);
+          await postSpreadsheetImport(pasteBtn.dataset.importUrl, fd);
+          pasteBox.style.display = 'none';
+        } else {
+          pasteBox.style.display = pasteBox.style.display === 'none' ? 'block' : 'none';
+          if (pasteBox.style.display === 'block') pasteTextarea?.focus();
+        }
+      });
+    }
+
+    if (applyPasteBtn && pasteTextarea && pasteBtn) {
+      applyPasteBtn.addEventListener('click', async function () {
+        const raw = pasteTextarea.value.trim();
+        if (!raw) return;
+        const fd = new FormData();
+        fd.append('raw_text', raw);
+        await postSpreadsheetImport(pasteBtn.dataset.importUrl, fd);
+        pasteTextarea.value = '';
+        pasteBox.style.display = 'none';
+      });
+    }
+
+    if (closePasteBtn && pasteBox) {
+      closePasteBtn.addEventListener('click', function () {
+        pasteBox.style.display = 'none';
+      });
+    }
+
+    if (dimToggle) {
+      dimToggle.addEventListener('change', toggleDimensionColumns);
+      toggleDimensionColumns();
+    }
+    recalculateProposal();
+  }
+
+  document.addEventListener('click', function (e) {
+    const rmBtn = e.target.closest('.remove-row-btn');
+    if (rmBtn) {
+      (rmBtn.closest('tr') || rmBtn.closest('.var-field-card'))?.remove();
+      recalculateProposal();
+    }
+  });
+
+  // Paginação real A4 no preview da proposta:
+  // Página 1 = todo o escopo (com auto-ajuste se necessário); Página 2+ = tabela de itens e assinaturas.
+  function paginateA4Preview() {
+    const pagesContainer = document.getElementById('a4-pages-container');
+    const sourceContent = document.getElementById('a4-source-content');
+    if (!pagesContainer || !sourceContent) return;
+
+    pagesContainer.innerHTML = '';
+    const refCode = pagesContainer.dataset.refCode || '';
+    const pages = [];
+
+    const createPage = () => {
+      const page = document.createElement('article');
+      page.className = 'a4-page';
+      page.innerHTML = `
+        <div class="a4-page-header">
+          <div class="a4-ref">Ref.: Proposta Técnica/Comercial. nº ${refCode}</div>
+          <div class="a4-page-num"></div>
+        </div>
+        <div class="a4-page-body"></div>
+      `;
+      pagesContainer.appendChild(page);
+      pages.push(page);
+      return page;
+    };
+
+    const getMaxBodyHeight = (pageEl) => {
+      const headerEl = pageEl.querySelector('.a4-page-header');
+      const style = getComputedStyle(pageEl);
+      const padV = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      const headerMarginB = headerEl ? (parseFloat(getComputedStyle(headerEl).marginBottom) || 0) : 0;
+      const headerH = headerEl ? headerEl.offsetHeight + headerMarginB : 0;
+      return pageEl.clientHeight - padV - headerH - 2;
+    };
+
+    const blocks = Array.from(sourceContent.children);
+    const tableIdx = blocks.findIndex((b) => b.classList.contains('a4-table-block'));
+    const scopeBlocks = tableIdx === -1 ? blocks : blocks.slice(0, tableIdx);
+    const postScopeBlocks = tableIdx === -1 ? [] : blocks.slice(tableIdx);
+
+    // Página 1: obrigatoriamente todo o escopo da proposta em 1 página
+    const scopePage = createPage();
+    const scopeBody = scopePage.querySelector('.a4-page-body');
+    const scopeMaxH = getMaxBodyHeight(scopePage);
+
+    scopeBlocks.forEach((block) => {
+      scopeBody.appendChild(block.cloneNode(true));
+    });
+
+    if (scopeBody.scrollHeight > scopeMaxH) {
+      scopeBody.classList.add('a4-scope-compact');
+    }
+
+    if (scopeBody.scrollHeight > scopeMaxH) {
+      let low = 0.55;
+      let high = 1.0;
+      for (let i = 0; i < 8; i++) {
+        const mid = (low + high) / 2;
+        scopeBody.style.transformOrigin = 'top left';
+        scopeBody.style.width = `${(100 / mid).toFixed(3)}%`;
+        scopeBody.style.transform = `scale(${mid.toFixed(4)})`;
+        if (scopeBody.scrollHeight * mid <= scopeMaxH) {
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      scopeBody.style.transformOrigin = 'top left';
+      scopeBody.style.width = `${(100 / low).toFixed(3)}%`;
+      scopeBody.style.transform = `scale(${low.toFixed(4)})`;
+    }
+
+    // Página 2 em diante: tabela de itens e assinaturas
+    if (postScopeBlocks.length > 0) {
+      let currentPage = createPage();
+      let currentBody = currentPage.querySelector('.a4-page-body');
+      let maxH = getMaxBodyHeight(currentPage);
+
+      postScopeBlocks.forEach((block) => {
+        if (block.classList.contains('a4-table-block')) {
+          const origTable = block.querySelector('table.a4-table');
+          if (!origTable) return;
+          const thead = origTable.querySelector('thead');
+          const rows = Array.from(origTable.querySelectorAll('tbody tr'));
+
+          const startNewTableChunk = () => {
+            const wrap = document.createElement('div');
+            wrap.className = 'a4-table-block';
+            const tbl = document.createElement('table');
+            tbl.className = 'a4-table';
+            if (thead) tbl.appendChild(thead.cloneNode(true));
+            const tbody = document.createElement('tbody');
+            tbl.appendChild(tbody);
+            wrap.appendChild(tbl);
+            currentBody.appendChild(wrap);
+            return { wrap, tbody };
+          };
+
+          let chunk = startNewTableChunk();
+          rows.forEach((row) => {
+            const clonedRow = row.cloneNode(true);
+            chunk.tbody.appendChild(clonedRow);
+            if (currentBody.offsetHeight > maxH) {
+              chunk.tbody.removeChild(clonedRow);
+              if (chunk.tbody.children.length === 0) {
+                chunk.wrap.remove();
+              }
+              if (currentBody.children.length > 0) {
+                currentPage = createPage();
+                currentBody = currentPage.querySelector('.a4-page-body');
+                maxH = getMaxBodyHeight(currentPage);
+              }
+              chunk = startNewTableChunk();
+              chunk.tbody.appendChild(clonedRow);
+            }
+          });
+          return;
+        }
+
+        const clone = block.cloneNode(true);
+        currentBody.appendChild(clone);
+        if (currentBody.offsetHeight > maxH && currentBody.children.length > 1) {
+          currentBody.removeChild(clone);
+          currentPage = createPage();
+          currentBody = currentPage.querySelector('.a4-page-body');
+          maxH = getMaxBodyHeight(currentPage);
+          currentBody.appendChild(clone);
+        }
+      });
+    }
+
+    const totalPages = pages.length;
+    pages.forEach((p, idx) => {
+      const numEl = p.querySelector('.a4-page-num');
+      if (numEl) numEl.textContent = `${idx + 1}-${totalPages}`;
+    });
+
+    sourceContent.style.display = 'none';
+  }
+
+  paginateA4Preview();
+  if (document.getElementById('a4-pages-container')) {
+    window.addEventListener('load', paginateA4Preview);
+  }
+})();
