@@ -4,6 +4,7 @@ import zipfile
 from datetime import date
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -20,17 +21,73 @@ from proposals.models import (
     NormPreset,
     Proposal,
     ProposalItem,
+    ProposalLog,
 )
 from proposals.services import add_business_days
+
+User = get_user_model()
 
 
 class PrumoSystemTests(TestCase):
     def setUp(self):
         call_command('seed_prumo')
+        self.auth_user = User.objects.get(username='Kauã')
+        self.client.force_login(self.auth_user)
 
-    def test_seed_creates_norms_and_sample_proposal(self):
+    def _create_sample_proposal(self):
+        client = Client.objects.create(
+            name='SR. IGOR FLORENZANO',
+            building_or_reference='EDIFICIO TESTE',
+            address='RUA TESTE, 100',
+            neighborhood='CENTRO',
+            city='BELÉM',
+            state='PA',
+        )
+        proposal = Proposal.objects.create(
+            reference_code='260K_26',
+            client=client,
+            title='FORNECIMENTO DE BOX',
+            city='Ananindeua',
+            issue_date=date(2026, 10, 13),
+            status='sent',
+            intro_text=DEFAULT_INTRO_TEXT,
+            regulatory_norms='- ABNT NBR 7199 - Vidros na Construção Civil – Projeto, execução e aplicações.',
+            technical_composition=DEFAULT_COMPOSITION_TEXT,
+            important_notes=DEFAULT_IMPORTANT_NOTES,
+            entry_percent=Decimal('50.00'),
+            cash_discount_percent=Decimal('5.00'),
+            custom_cash_value=Decimal('7260.00'),
+            material_deadline_days=20,
+            installation_deadline_days=15,
+            validity_days=5,
+            table_title='Esquadrias',
+            has_dimensions_columns=True,
+        )
+        ProposalItem.objects.create(
+            proposal=proposal,
+            order=1,
+            width=Decimal('1.400'),
+            height=Decimal('1.900'),
+            quantity=1,
+            description='Item teste 1',
+            total_price=Decimal('4130.00'),
+        )
+        ProposalItem.objects.create(
+            proposal=proposal,
+            order=2,
+            width=Decimal('1.000'),
+            height=Decimal('1.900'),
+            quantity=1,
+            description='Item teste 2',
+            total_price=Decimal('3520.00'),
+        )
+        return client, proposal
+
+    def test_seed_creates_norms_without_sample_clients_or_proposals(self):
         self.assertGreaterEqual(NormPreset.objects.count(), 8)
-        proposal = Proposal.objects.get(reference_code='260K_26')
+        self.assertEqual(Client.objects.count(), 0)
+        self.assertEqual(Proposal.objects.count(), 0)
+        _, proposal = self._create_sample_proposal()
         self.assertEqual(proposal.total_value, Decimal('7650.00'))
         self.assertEqual(proposal.entry_value, Decimal('3825.00'))
         self.assertEqual(proposal.cash_value, Decimal('7260.00'))
@@ -43,10 +100,17 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'Bem-vindo ao Prumo.OS')
         self.assertNotContains(resp, 'Galeria de Templates')
+        self.assertContains(resp, 'title="Tema Claro"')
+        self.assertContains(resp, 'title="Tema Escuro"')
+        self.assertNotContains(resp, 'value="custom"')
 
         resp_theme = self.client.post(reverse('core:switch_theme'), {'theme_mode': 'dark'})
         self.assertEqual(resp_theme.status_code, 302)
-        self.assertEqual(CompanySettings.get_solo().theme_mode, 'dark')
+        self.auth_user.profile.refresh_from_db()
+        self.assertEqual(self.auth_user.profile.theme_mode, 'dark')
+        # Outro usuário continua no tema padrão branco ('light')
+        silvio = User.objects.get(username='Silvio')
+        self.assertEqual(silvio.profile.theme_mode, 'light')
 
         resp_custom = self.client.post(
             reverse('core:settings'),
@@ -78,6 +142,7 @@ class PrumoSystemTests(TestCase):
             self.assertEqual(getattr(cfg, field), default_val)
 
     def test_client_crud(self):
+        igor, _ = self._create_sample_proposal()
         resp = self.client.post(
             reverse('clients:create'),
             {
@@ -92,7 +157,29 @@ class PrumoSystemTests(TestCase):
         resp_detail = self.client.get(reverse('clients:detail', args=[client.pk]))
         self.assertEqual(resp_detail.status_code, 200)
 
+        resp_list = self.client.get(reverse('clients:list'))
+        self.assertEqual(resp_list.status_code, 200)
+        self.assertContains(resp_list, reverse('clients:delete', args=[client.pk]))
+        self.assertContains(resp_list, 'action-btn-danger')
+
+        # Exclui cliente sem propostas pela listagem
+        resp_del_ok = self.client.post(
+            reverse('clients:delete', args=[client.pk]),
+            {'next': reverse('clients:list')},
+        )
+        self.assertRedirects(resp_del_ok, reverse('clients:list'))
+        self.assertFalse(Client.objects.filter(pk=client.pk).exists())
+
+        # Cliente com proposta vinculada não é excluído e volta para clients:list quando next=list
+        resp_del_blocked = self.client.post(
+            reverse('clients:delete', args=[igor.pk]),
+            {'next': reverse('clients:list')},
+        )
+        self.assertRedirects(resp_del_blocked, reverse('clients:list'))
+        self.assertTrue(Client.objects.filter(pk=igor.pk).exists())
+
     def test_proposal_create_and_price_per_m2(self):
+        client, _ = self._create_sample_proposal()
         resp_get = self.client.get(reverse('proposals:create'))
         self.assertEqual(resp_get.status_code, 200)
         self.assertNotContains(resp_get, 'Inserir dado automático no texto')
@@ -109,8 +196,6 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_get, 'comp-tab-btn')
         self.assertContains(resp_get, 'name="installments_count"')
         self.assertContains(resp_get, '9. A seguinte proposta fechada tem validade 12 meses')
-
-        client = Client.objects.first()
 
         resp_prop = self.client.post(
             reverse('proposals:create'),
@@ -213,7 +298,7 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(m2_prop.items.first().price_per_m2, Decimal('500.00'))
 
     def test_preview_pdf_and_docx_exports(self):
-        proposal = Proposal.objects.get(reference_code='260K_26')
+        _, proposal = self._create_sample_proposal()
 
         with tempfile.TemporaryDirectory() as tmp_media:
             with override_settings(MEDIA_ROOT=tmp_media):
@@ -343,7 +428,7 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_dash, 'R$ 7.650,00')
 
     def test_non_negative_validation_business_days_and_norm_presets(self):
-        client = Client.objects.first()
+        client, proposal = self._create_sample_proposal()
         # Rejeita valores negativos no formulário
         bad_form = ProposalForm(data={
             'reference_code': 'NEG_01',
@@ -420,7 +505,6 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(int_form.cleaned_data['cash_discount_percent'], 2)
 
         # Item nunca fica negativo mesmo se salvo diretamente
-        proposal = Proposal.objects.get(reference_code='260K_26')
         proposal.entry_percent = Decimal('17.00')
         proposal.cash_discount_percent = Decimal('2.00')
         proposal.save()
@@ -528,7 +612,7 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(xlsx_items[0]['total_price'], '2.500,00')
 
     def test_proposal_delete_flow_and_action_bar(self):
-        proposal = Proposal.objects.get(reference_code='260K_26')
+        _, proposal = self._create_sample_proposal()
         delete_url = reverse('proposals:delete', args=[proposal.pk])
 
         for page_url in [
@@ -562,3 +646,151 @@ class PrumoSystemTests(TestCase):
         )
         self.assertRedirects(resp_local, dash_url)
         self.assertFalse(Proposal.objects.filter(pk=temp2.pk).exists())
+
+    def test_auth_fixed_users_new_user_and_audit_logs(self):
+        # Visitante não autenticado é redirecionado para a tela de login
+        self.client.logout()
+        resp_anon = self.client.get(reverse('core:dashboard'))
+        self.assertEqual(resp_anon.status_code, 302)
+        self.assertIn(reverse('core:login'), resp_anon['Location'])
+
+        resp_login_page = self.client.get(reverse('core:login'))
+        self.assertEqual(resp_login_page.status_code, 200)
+        self.assertContains(resp_login_page, 'prumo_logo.png')
+        self.assertContains(resp_login_page, 'data-theme="light"')
+        self.assertContains(resp_login_page, 'toggle-password-btn')
+        self.assertContains(resp_login_page, 'data-login-theme="dark"')
+        self.assertNotContains(resp_login_page, 'Acesso ao Sistema')
+        self.assertNotContains(resp_login_page, 'Ex: 00 ou Silvio')
+        self.assertContains(resp_login_page, 'Usuário não encontrado')
+        self.assertContains(resp_login_page, 'login-users-map')
+        self.assertContains(resp_login_page, 'login-user-preview')
+        self.assertContains(resp_login_page, '"01": "Marcilene"')
+
+        resp_missing_user = self.client.post(
+            reverse('core:login'),
+            {'identifier': '99', 'password': '123'},
+        )
+        self.assertContains(resp_missing_user, 'ID ou usuário não encontrado.')
+
+        # Os 4 usuários fixos conseguem acessar por ID e por usuário
+        for identifier, password in [
+            ('00', '@Silvio2026'),
+            ('Marcilene', '@Marcilene2026'),
+            ('02', '@Kauã2026'),
+            ('Solange', '@Solange2026'),
+        ]:
+            resp_login = self.client.post(
+                reverse('core:login'),
+                {'identifier': identifier, 'password': password},
+            )
+            self.assertRedirects(resp_login, reverse('core:dashboard'))
+            self.client.post(reverse('core:logout'))
+
+        # Adicionar novo usuário pela tela /usuarios/
+        silvio = User.objects.get(username='Silvio')
+        self.client.force_login(silvio)
+        resp_new_user = self.client.post(
+            reverse('core:users'),
+            {'code': '04', 'username': 'Visitante04', 'password': '@User2026'},
+        )
+        self.assertRedirects(resp_new_user, reverse('core:users'))
+        self.client.post(reverse('core:logout'))
+
+        resp_new_login = self.client.post(
+            reverse('core:login'),
+            {'identifier': '04', 'password': '@User2026'},
+        )
+        self.assertRedirects(resp_new_login, reverse('core:dashboard'))
+
+        # Separação por usuário criador e logs de criação, atualização, duplicação e exclusão
+        self.client.force_login(silvio)
+        resp_create = self.client.post(
+            reverse('proposals:create'),
+            {
+                'reference_code': 'LOG_01',
+                'client_name': 'Cliente Auditoria',
+                'title': 'ESQUADRIAS LOG',
+                'city': 'Ananindeua',
+                'issue_date': '2026-10-25',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'has_dimensions_columns': 'on',
+                'item_order[]': ['1'],
+                'item_width[]': ['1,000'],
+                'item_height[]': ['1,000'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Item log'],
+                'item_price[]': ['1000,00'],
+            },
+        )
+        self.assertEqual(resp_create.status_code, 302)
+        prop = Proposal.objects.get(reference_code='LOG_01')
+        self.assertEqual(prop.created_by, silvio)
+
+        # Filtro por usuário criador na lista de propostas
+        resp_filter = self.client.get(reverse('proposals:list'), {'user': str(silvio.pk)})
+        self.assertContains(resp_filter, 'LOG_01')
+        self.assertContains(resp_filter, '00 - Silvio')
+
+        # Kauã atualiza a proposta
+        kaua = User.objects.get(username='Kauã')
+        self.client.force_login(kaua)
+        resp_edit = self.client.post(
+            reverse('proposals:edit', args=[prop.pk]),
+            {
+                'reference_code': 'LOG_01',
+                'client_name': 'Cliente Auditoria',
+                'title': 'ESQUADRIAS LOG EDITADA',
+                'city': 'Ananindeua',
+                'issue_date': '2026-10-25',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'has_dimensions_columns': 'on',
+                'item_order[]': ['1'],
+                'item_width[]': ['1,000'],
+                'item_height[]': ['1,000'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Item log editado'],
+                'item_price[]': ['1500,00'],
+            },
+        )
+        self.assertEqual(resp_edit.status_code, 302)
+        prop.refresh_from_db()
+        self.assertEqual(prop.updated_by, kaua)
+
+        # Marcilene duplica a proposta
+        marcilene = User.objects.get(username='Marcilene')
+        self.client.force_login(marcilene)
+        self.client.post(reverse('proposals:duplicate', args=[prop.pk]))
+
+        # Solange exclui a proposta original
+        solange = User.objects.get(username='Solange')
+        self.client.force_login(solange)
+        self.client.post(reverse('proposals:delete', args=[prop.pk]))
+        self.assertFalse(Proposal.objects.filter(pk=prop.pk).exists())
+
+        # Logs preservados inclusive após exclusão
+        actions_by_user = list(
+            ProposalLog.objects.order_by('id').values_list('action', 'user_label', 'proposal_reference')
+        )
+        self.assertIn(('created', '00 - Silvio', 'LOG_01'), actions_by_user)
+        self.assertIn(('updated', '02 - Kauã', 'LOG_01'), actions_by_user)
+        self.assertTrue(any(a == 'duplicated' and u == '01 - Marcilene' for a, u, _ in actions_by_user))
+        self.assertIn(('deleted', '03 - Solange', 'LOG_01'), actions_by_user)
+
+        resp_logs = self.client.get(reverse('proposals:logs'))
+        self.assertEqual(resp_logs.status_code, 200)
+        self.assertContains(resp_logs, '00 - Silvio')
+        self.assertContains(resp_logs, '02 - Kauã')
+        self.assertContains(resp_logs, '03 - Solange')
