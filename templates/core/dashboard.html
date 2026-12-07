@@ -1,0 +1,73 @@
+{% extends 'base.html' %}
+{% load prumo_format %}
+
+{% block title %}Prumo.OS — Painel de Propostas{% endblock %}
+{% block topbar_title %}Início{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Bem-vindo ao Prumo.OS</h1>
+    <p class="page-subtitle">Crie propostas técnicas e comerciais com o escopo padrão, normas ABNT e exportação A4.</p>
+  </div>
+  <div class="actions-row">
+    <a href="{% url 'clients:create' %}" class="btn">+ Novo Cliente</a>
+    <a href="{% url 'proposals:create' %}" class="btn btn-primary">+ Nova Proposta</a>
+  </div>
+</div>
+
+<div class="stats-grid">
+  <div class="stat-card">
+    <div class="stat-label">Propostas Salvas</div>
+    <div class="stat-value">{{ stats.proposals_count }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Propostas Aprovadas</div>
+    <div class="stat-value">{{ stats.approved_count }}</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">Clientes Cadastrados</div>
+    <div class="stat-value">{{ stats.clients_count }}</div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="page-header" style="margin-bottom:12px;">
+    <h2 class="card-title" style="margin:0;">Propostas Recentes</h2>
+    <a href="{% url 'proposals:list' %}" class="btn btn-sm">Ver todas</a>
+  </div>
+
+  {% if recent_proposals %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Ref.</th>
+            <th>Cliente</th>
+            <th>Título</th>
+            <th>Status</th>
+            <th>Total</th>
+            <th class="col-actions">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for prop in recent_proposals %}
+            <tr>
+              <td><strong>{{ prop.reference_code }}</strong></td>
+              <td><a href="{% url 'clients:detail' prop.client.pk %}">{{ prop.client.name }}</a></td>
+              <td>{{ prop.title }}</td>
+              <td><span class="badge badge-{{ prop.status }}">{{ prop.get_status_display }}</span></td>
+              <td><strong>{{ prop.total_value|brl }}</strong></td>
+              <td class="col-actions">
+                {% include 'proposals/_proposal_actions.html' with prop=prop show_exports=False next_url=request.get_full_path %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Nenhuma proposta cadastrada ainda. Clique em "+ Nova Proposta" acima para criar a primeira.</p>
+  {% endif %}
+</div>
+{% endblock %}

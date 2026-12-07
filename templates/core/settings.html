@@ -1,0 +1,78 @@
+{% extends 'base.html' %}
+
+{% block title %}Configurações da Empresa & Temas — Prumo.OS{% endblock %}
+{% block topbar_title %}Empresa & Temas{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Identidade da Empresa & Temas</h1>
+    <p class="page-subtitle">Configure logotipo, cidade padrão, assinatura e escolha entre tema Claro, Escuro ou Personalizado.</p>
+  </div>
+</div>
+
+<form id="company-settings-form" method="post" enctype="multipart/form-data" class="card">
+  {% csrf_token %}
+  {% if form.errors %}
+    <div class="alert alert-error" style="margin-bottom:14px;">Verifique os campos inválidos: {{ form.errors }}</div>
+  {% endif %}
+
+  <div class="form-grid">
+    <div class="form-group">
+      <label for="{{ form.company_name.id_for_label }}">Nome da Empresa</label>
+      {{ form.company_name }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.default_city.id_for_label }}">Cidade Padrão</label>
+      {{ form.default_city }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.signature_label.id_for_label }}">Rótulo da Assinatura</label>
+      {{ form.signature_label }}
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label for="{{ form.logo.id_for_label }}">Logo da Empresa (exibida nas propostas e exportações)</label>
+    {{ form.logo }}
+    {% if settings_obj.logo %}
+      <div style="margin-top:8px;">
+        <img src="{{ settings_obj.logo.url }}" alt="Logo atual" style="max-height:70px;border:1px solid var(--border);padding:4px;border-radius:6px;background:#fff;">
+      </div>
+    {% endif %}
+  </div>
+
+  <hr style="border:0;border-top:1px solid var(--border);margin:18px 0;">
+
+  <h2 class="card-title">Personalização de Tema</h2>
+  <div class="form-grid">
+    <div class="form-group">
+      <label for="{{ form.theme_mode.id_for_label }}">Modo do Tema</label>
+      {{ form.theme_mode }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.primary_color.id_for_label }}">Cor Primária</label>
+      {{ form.primary_color }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.secondary_color.id_for_label }}">Cor Secundária (Sidebar)</label>
+      {{ form.secondary_color }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.background_color.id_for_label }}">Fundo (Personalizado)</label>
+      {{ form.background_color }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.text_color.id_for_label }}">Texto (Personalizado)</label>
+      {{ form.text_color }}
+    </div>
+  </div>
+
+  <div class="actions-row" style="margin-top:14px;">
+    <button type="submit" class="btn btn-primary">Salvar Configurações e Tema</button>
+    <button type="submit" formaction="{% url 'core:reset_custom_theme' %}" formnovalidate class="btn">
+      Resetar padrão do personalizado
+    </button>
+  </div>
+</form>
+{% endblock %}

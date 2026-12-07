@@ -1,0 +1,76 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="pt-br"
+      data-theme="{{ company_settings.theme_mode }}"
+      {% if company_settings.theme_mode == 'custom' %}
+      style="--custom-primary: {{ company_settings.primary_color }}; --custom-secondary: {{ company_settings.secondary_color }}; --custom-bg: {{ company_settings.background_color }}; --custom-text: {{ company_settings.text_color }};"
+      {% endif %}>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}Prumo.OS — Propostas Técnicas e Comerciais{% endblock %}</title>
+  <link rel="stylesheet" href="{% static 'css/style.css' %}">
+  {% block extra_css %}{% endblock %}
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar no-print">
+      <div class="brand">
+        <div class="brand-mark">P</div>
+        <div>
+          <span class="brand-name">Prumo.OS</span>
+          <span class="brand-sub">{{ company_settings.company_name }}</span>
+        </div>
+      </div>
+      <nav class="nav-links">
+        <a class="nav-link {% if request.resolver_match.app_name == 'core' and request.resolver_match.url_name == 'dashboard' %}active{% endif %}" href="{% url 'core:dashboard' %}">
+          Início
+        </a>
+        <a class="nav-link {% if request.resolver_match.app_name == 'proposals' %}active{% endif %}" href="{% url 'proposals:list' %}">
+          Propostas
+        </a>
+        <a class="nav-link {% if request.resolver_match.app_name == 'clients' %}active{% endif %}" href="{% url 'clients:list' %}">
+          Clientes
+        </a>
+        <a class="nav-link {% if request.resolver_match.url_name == 'settings' %}active{% endif %}" href="{% url 'core:settings' %}">
+          Empresa & Temas
+        </a>
+      </nav>
+      <div class="sidebar-footer">
+        Tema ativo: <strong>{{ company_settings.get_theme_mode_display }}</strong>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar no-print">
+        <h2 class="topbar-title">{% block topbar_title %}Painel de Propostas{% endblock %}</h2>
+        <div class="topbar-actions">
+          <form method="post" action="{% url 'core:switch_theme' %}" class="theme-switcher">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <button type="submit" name="theme_mode" value="light" class="theme-btn {% if company_settings.theme_mode == 'light' %}active{% endif %}">Claro</button>
+            <button type="submit" name="theme_mode" value="dark" class="theme-btn {% if company_settings.theme_mode == 'dark' %}active{% endif %}">Escuro</button>
+            <button type="submit" name="theme_mode" value="custom" class="theme-btn {% if company_settings.theme_mode == 'custom' %}active{% endif %}">Personalizado</button>
+          </form>
+          <a href="{% url 'proposals:create' %}" class="btn btn-primary btn-sm">+ Nova Proposta</a>
+        </div>
+      </header>
+
+      <main class="content">
+        {% if messages %}
+          <div class="messages-list no-print">
+            {% for message in messages %}
+              <div class="alert alert-{{ message.tags|default:'info' }}">{{ message }}</div>
+            {% endfor %}
+          </div>
+        {% endif %}
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/htmx.org@2.0.4"></script>
+  <script src="{% static 'js/app.js' %}"></script>
+  {% block extra_js %}{% endblock %}
+</body>
+</html>
