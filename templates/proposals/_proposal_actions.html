@@ -1,0 +1,43 @@
+<div class="proposal-actions">
+  <a href="{% url 'proposals:preview' prop.pk %}" class="action-btn action-btn-primary">Visualizar</a>
+  <a href="{% url 'proposals:edit' prop.pk %}" class="action-btn">Editar</a>
+  {% if show_exports %}
+    <div class="action-group" role="group" aria-label="Exportar proposta {{ prop.reference_code }}">
+      <a href="{% url 'proposals:pdf' prop.pk %}" class="action-group-item" title="Baixar PDF">PDF</a>
+      <a href="{% url 'proposals:docx' prop.pk %}" class="action-group-item" title="Baixar Word (.docx)">Word</a>
+    </div>
+  {% endif %}
+  <form method="post" action="{% url 'proposals:duplicate' prop.pk %}" class="action-inline-form">
+    {% csrf_token %}
+    <button type="submit"
+            class="action-btn action-btn-icon"
+            title="Duplicar proposta"
+            aria-label="Duplicar proposta {{ prop.reference_code }}">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5.5" y="5.5" width="8" height="8" rx="1.5"></rect>
+        <path d="M10.5 5.5V3.7A1.2 1.2 0 0 0 9.3 2.5H3.7A1.2 1.2 0 0 0 2.5 3.7v5.6a1.2 1.2 0 0 0 1.2 1.2h1.8"></path>
+      </svg>
+    </button>
+  </form>
+  <form method="post"
+        action="{% url 'proposals:delete' prop.pk %}"
+        class="action-inline-form"
+        onsubmit="return confirm('Tem certeza que deseja excluir a proposta {{ prop.reference_code|escapejs }}? Esta ação não pode ser desfeita.');">
+    {% csrf_token %}
+    {% if next_url %}
+      <input type="hidden" name="next" value="{{ next_url }}">
+    {% endif %}
+    <button type="submit"
+            class="action-btn action-btn-icon action-btn-danger"
+            title="Excluir proposta"
+            aria-label="Excluir proposta {{ prop.reference_code }}">
+      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 4.2h11"></path>
+        <path d="M6 4.2V2.8a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4"></path>
+        <path d="M4.2 4.2l.7 8.5a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.7-8.5"></path>
+        <path d="M6.7 7v4"></path>
+        <path d="M9.3 7v4"></path>
+      </svg>
+    </button>
+  </form>
+</div>

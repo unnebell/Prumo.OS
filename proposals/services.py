@@ -1,0 +1,1250 @@
+import csv
+import io
+import os
+import re
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
+from xml.sax.saxutils import escape as xml_escape
+
+MONTHS_PT = {
+    1: 'janeiro',
+    2: 'fevereiro',
+    3: 'março',
+    4: 'abril',
+    5: 'maio',
+    6: 'junho',
+    7: 'julho',
+    8: 'agosto',
+    9: 'setembro',
+    10: 'outubro',
+    11: 'novembro',
+    12: 'dezembro',
+}
+
+
+def _parse_number_cell(raw):
+    text = str(raw or '').strip()
+    if not text:
+        return None
+    cleaned = re.sub(r'[R$\s]', '', text)
+    if not cleaned:
+        return None
+    if ',' in cleaned and '.' in cleaned:
+        cleaned = cleaned.replace('.', '').replace(',', '.')
+    elif ',' in cleaned:
+        cleaned = cleaned.replace(',', '.')
+    try:
+        val = Decimal(cleaned)
+        return max(Decimal('0.00'), val)
+    except InvalidOperation:
+        return None
+
+
+def parse_spreadsheet_rows(rows):
+    """Converts 2D table rows (from Excel/CSV/clipboard) into proposal item dicts."""
+    items = []
+    next_order = 1
+    header_keywords = {'item', 'largura', 'altura', 'qtd', 'quantidade', 'descrição', 'descricao', 'valor total', 'esquadrias'}
+
+    for raw_row in rows:
+        cells = [str(c or '').strip() for c in raw_row]
+        while cells and cells[-1] == '':
+            cells.pop()
+        if not any(cells):
+            continue
+
+        joined_lower = ' '.join(c.lower() for c in cells)
+        first_lower = cells[0].lower()
+        if first_lower in header_keywords or ('largura' in joined_lower and 'altura' in joined_lower):
+            continue
+        if 'total' in joined_lower and len([c for c in cells if c]) <= 2:
+            continue
+        if any(c.lower() == 'total' for c in cells[:-1]):
+            continue
+
+        parsed = {
+            'order': next_order,
+            'width': '',
+            'height': '',
+            'quantity': 1,
+            'description': '',
+            'total_price': '0,00',
+        }
+
+        if len(cells) >= 7:
+            # Item | Largura | Altura | Qtd | m² | Descrição | Valor Total
+            ord_num = _parse_number_cell(cells[0])
+            w = _parse_number_cell(cells[1])
+            h = _parse_number_cell(cells[2])
+            q = _parse_number_cell(cells[3])
+            desc = cells[5]
+            price = _parse_number_cell(cells[6])
+            if ord_num is not None and ord_num >= 1:
+                parsed['order'] = int(ord_num)
+            if w is not None:
+                parsed['width'] = format_decimal_ptbr(w, 3)
+            if h is not None:
+                parsed['height'] = format_decimal_ptbr(h, 3)
+            if q is not None and q >= 1:
+                parsed['quantity'] = int(q)
+            parsed['description'] = desc
+            if price is not None:
+                parsed['total_price'] = format_decimal_ptbr(price, 2)
+        elif len(cells) >= 5:
+            # Largura | Altura | Qtd | Descrição | Valor Total (ou com Item no início)
+            c0 = _parse_number_cell(cells[0])
+            c1 = _parse_number_cell(cells[1])
+            c2 = _parse_number_cell(cells[2])
+            if len(cells) == 6 and c0 is not None and c1 is not None and c2 is not None:
+                parsed['order'] = max(1, int(c0))
+                parsed['width'] = format_decimal_ptbr(c1, 3)
+                parsed['height'] = format_decimal_ptbr(c2, 3)
+                q = _parse_number_cell(cells[3])
+                if q is not None and q >= 1:
+                    parsed['quantity'] = int(q)
+                parsed['description'] = cells[4]
+                price = _parse_number_cell(cells[5])
+                if price is not None:
+                    parsed['total_price'] = format_decimal_ptbr(price, 2)
+            else:
+                if c0 is not None:
+                    parsed['width'] = format_decimal_ptbr(c0, 3)
+                if c1 is not None:
+                    parsed['height'] = format_decimal_ptbr(c1, 3)
+                if c2 is not None and c2 >= 1:
+                    parsed['quantity'] = int(c2)
+                parsed['description'] = cells[3]
+                price = _parse_number_cell(cells[4])
+                if price is not None:
+                    parsed['total_price'] = format_decimal_ptbr(price, 2)
+        elif len(cells) == 4:
+            # Item | Qtd | Descrição | Valor Total
+            ord_num = _parse_number_cell(cells[0])
+            q = _parse_number_cell(cells[1])
+            if ord_num is not None and ord_num >= 1:
+                parsed['order'] = int(ord_num)
+            if q is not None and q >= 1:
+                parsed['quantity'] = int(q)
+            parsed['description'] = cells[2]
+            price = _parse_number_cell(cells[3])
+            if price is not None:
+                parsed['total_price'] = format_decimal_ptbr(price, 2)
+        elif len(cells) == 3:
+            # Qtd | Descrição | Valor Total  OR  Descrição | Qtd | Valor Total
+            q0 = _parse_number_cell(cells[0])
+            price = _parse_number_cell(cells[2])
+            if q0 is not None and q0 >= 1:
+                parsed['quantity'] = int(q0)
+                parsed['description'] = cells[1]
+            else:
+                parsed['description'] = cells[0]
+                q1 = _parse_number_cell(cells[1])
+                if q1 is not None and q1 >= 1:
+                    parsed['quantity'] = int(q1)
+            if price is not None:
+                parsed['total_price'] = format_decimal_ptbr(price, 2)
+        elif len(cells) == 2:
+            parsed['description'] = cells[0]
+            price = _parse_number_cell(cells[1])
+            if price is not None:
+                parsed['total_price'] = format_decimal_ptbr(price, 2)
+        else:
+            parsed['description'] = cells[0]
+
+        if parsed['description'] or parsed['total_price'] != '0,00':
+            items.append(parsed)
+            next_order += 1
+
+    return items
+
+
+def _xlsx_col_index(cell_ref):
+    letters = ''.join(ch for ch in (cell_ref or '') if ch.isalpha())
+    idx = 0
+    for ch in letters.upper():
+        idx = idx * 26 + (ord(ch) - ord('A') + 1)
+    return max(0, idx - 1)
+
+
+def _read_xlsx_rows(raw_bytes):
+    rows = []
+    with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+        shared_strings = []
+        if 'xl/sharedStrings.xml' in zf.namelist():
+            root = ET.fromstring(zf.read('xl/sharedStrings.xml'))
+            ns = {'s': root.tag.split('}')[0].strip('{')} if '}' in root.tag else {}
+            si_tag = f'{{{ns["s"]}}}si' if ns else 'si'
+            t_tag = f'{{{ns["s"]}}}t' if ns else 't'
+            for si in root.findall(si_tag):
+                parts = [t.text or '' for t in si.iter(t_tag)]
+                shared_strings.append(''.join(parts))
+
+        sheet_name = 'xl/worksheets/sheet1.xml'
+        if sheet_name not in zf.namelist():
+            candidates = sorted(n for n in zf.namelist() if n.startswith('xl/worksheets/sheet') and n.endswith('.xml'))
+            if not candidates:
+                return rows
+            sheet_name = candidates[0]
+
+        sheet_root = ET.fromstring(zf.read(sheet_name))
+        ns_uri = sheet_root.tag.split('}')[0].strip('{') if '}' in sheet_root.tag else ''
+        qname = lambda tag: f'{{{ns_uri}}}{tag}' if ns_uri else tag
+
+        for row_el in sheet_root.iter(qname('row')):
+            row_map = {}
+            max_col = -1
+            for c_el in row_el.findall(qname('c')):
+                col_idx = _xlsx_col_index(c_el.attrib.get('r', ''))
+                c_type = c_el.attrib.get('t', '')
+                val = ''
+                if c_type == 'inlineStr':
+                    is_el = c_el.find(qname('is'))
+                    if is_el is not None:
+                        val = ''.join(t.text or '' for t in is_el.iter(qname('t')))
+                else:
+                    v_el = c_el.find(qname('v'))
+                    if v_el is not None and v_el.text is not None:
+                        if c_type == 's':
+                            idx = int(v_el.text)
+                            val = shared_strings[idx] if 0 <= idx < len(shared_strings) else ''
+                        else:
+                            val = v_el.text
+                row_map[col_idx] = val
+                if col_idx > max_col:
+                    max_col = col_idx
+            if max_col >= 0:
+                rows.append([row_map.get(i, '') for i in range(max_col + 1)])
+    return rows
+
+
+def parse_spreadsheet_text(raw_text):
+    text = (raw_text or '').strip()
+    if not text:
+        return []
+    first_line = text.splitlines()[0]
+    if '\t' in first_line:
+        delimiter = '\t'
+    elif ';' in first_line:
+        delimiter = ';'
+    else:
+        delimiter = ','
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    return parse_spreadsheet_rows(list(reader))
+
+
+def parse_spreadsheet_file(uploaded_file):
+    name = (getattr(uploaded_file, 'name', '') or '').lower()
+    raw_bytes = uploaded_file.read()
+    if name.endswith('.xlsx'):
+        return parse_spreadsheet_rows(_read_xlsx_rows(raw_bytes))
+    for enc in ('utf-8-sig', 'utf-8', 'latin-1'):
+        try:
+            text = raw_bytes.decode(enc)
+            return parse_spreadsheet_text(text)
+        except UnicodeDecodeError:
+            continue
+    return []
+
+
+def format_decimal_ptbr(value, places=2):
+    if value is None:
+        return ''
+    dec = Decimal(str(value))
+    formatted = f'{dec:,.{places}f}'
+    return formatted.replace(',', 'X').replace('.', ',').replace('X', '.')
+
+
+def format_brl(value):
+    if value is None:
+        value = Decimal('0.00')
+    return f'R$ {format_decimal_ptbr(value, 2)}'
+
+
+def format_date_ptbr(date_obj):
+    if not date_obj:
+        return ''
+    month_name = MONTHS_PT.get(date_obj.month, '')
+    return f'{date_obj.day} de {month_name} de {date_obj.year}'
+
+
+def add_business_days(start_date, business_days):
+    """Adds business days (Mon-Fri) to start_date."""
+    if not start_date:
+        return None
+    days_left = max(0, int(business_days or 0))
+    current = start_date
+    while days_left > 0:
+        current += timedelta(days=1)
+        if current.weekday() < 5:
+            days_left -= 1
+    return current
+
+
+def format_material_deadline_text(proposal):
+    return f'{proposal.material_deadline_days} dias úteis após o aceite.'
+
+
+def format_installation_deadline_text(proposal):
+    return (
+        f'{proposal.installation_deadline_days} dias úteis após recebimento de material, '
+        'de acordo com o cronograma da obra e vãos prontos.'
+    )
+
+
+def format_entry_payment_plain(proposal):
+    pct_val = proposal.entry_percent or Decimal('0')
+    installments = max(1, int(proposal.installments_count or 1))
+    if pct_val <= 0:
+        inst = format_brl(proposal.installment_value)
+        vez_word = 'vez' if installments == 1 else 'vezes'
+        return f'2.1 Pagamento parcelado em {installments} {vez_word} no valor de {inst}.'
+
+    pct = format_decimal_ptbr(pct_val, 0)
+    entry = format_brl(proposal.entry_value)
+    if installments > 1:
+        rem = format_brl(proposal.remaining_value)
+        inst = format_brl(proposal.installment_value)
+        return (
+            f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} '
+            f'e restante ({rem}) dividido em {installments}x de {inst}.'
+        )
+    return f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} e restante na entrega.'
+
+
+def format_entry_payment_html(proposal):
+    pct_val = proposal.entry_percent or Decimal('0')
+    installments = max(1, int(proposal.installments_count or 1))
+    if pct_val <= 0:
+        inst = f'<b>{format_brl(proposal.installment_value)}</b>'
+        vez_word = 'vez' if installments == 1 else 'vezes'
+        return f'2.1 Pagamento parcelado em <b>{installments}</b> {vez_word} no valor de {inst}.'
+
+    pct = f'<b>{format_decimal_ptbr(pct_val, 0)}%</b>'
+    entry = f'<b>{format_brl(proposal.entry_value)}</b>'
+    if installments > 1:
+        rem = f'<b>{format_brl(proposal.remaining_value)}</b>'
+        inst = f'<b>{format_brl(proposal.installment_value)}</b>'
+        return (
+            f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} '
+            f'e restante ({rem}) dividido em <b>{installments}x</b> de {inst}.'
+        )
+    return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante na entrega.'
+
+
+def build_variable_context(proposal, company):
+    """Builds the dictionary of built-in proposal variables."""
+    return {
+        'cliente_nome': proposal.client.name if proposal.client_id else '',
+        'empresa_nome': company.company_name if company else '',
+        'referencia': proposal.reference_code or '',
+        'valor_total': format_brl(proposal.total_value),
+        'valor_entrada': format_brl(proposal.entry_value),
+        'valor_avista': format_brl(proposal.cash_value),
+        'validade_dias': str(proposal.validity_days),
+        'cidade': proposal.city or '',
+        'data_extenso': format_date_ptbr(proposal.issue_date),
+        'modalidade_servico': 'fornecimento e instalação',
+    }
+
+
+_VAR_PATTERN = re.compile(r'\{\{\s*([a-zA-Z0-9_]+)\s*\}\}')
+
+
+def render_proposal_text(text, proposal, company):
+    """Replaces {{variable}} placeholders with values from proposal & company."""
+    if not text:
+        return ''
+    ctx = build_variable_context(proposal, company)
+
+    def _replace(match):
+        key = match.group(1)
+        return ctx.get(key, match.group(0))
+
+    return _VAR_PATTERN.sub(_replace, text)
+
+
+def _split_lines(text):
+    return [line.rstrip() for line in (text or '').splitlines() if line.strip()]
+
+
+def _load_logo_png_bytes(company):
+    """Loads company logo (PNG/JPG/WebP/RGBA) and converts to clean RGB PNG BytesIO."""
+    if not company or not company.logo:
+        return None
+    try:
+        from PIL import Image as PILImage
+        path = company.logo.path
+        if not os.path.exists(path):
+            return None
+        with PILImage.open(path) as img:
+            if img.mode in ('RGBA', 'LA') or (img.mode == 'P' and 'transparency' in img.info):
+                rgba = img.convert('RGBA')
+                bg = PILImage.new('RGB', rgba.size, (255, 255, 255))
+                bg.paste(rgba, mask=rgba.split()[3])
+                out_img = bg
+            else:
+                out_img = img.convert('RGB')
+            buf = io.BytesIO()
+            out_img.save(buf, format='PNG')
+            buf.seek(0)
+            return buf
+    except Exception:
+        return None
+
+
+def _wrap_text(text, max_chars=92):
+    lines = []
+    for raw_line in (text or '').splitlines():
+        raw_line = raw_line.strip()
+        if not raw_line:
+            lines.append('')
+            continue
+        words = raw_line.split()
+        current = []
+        length = 0
+        for word in words:
+            if current and length + 1 + len(word) > max_chars:
+                lines.append(' '.join(current))
+                current = [word]
+                length = len(word)
+            else:
+                current.append(word)
+                length += (1 if length else 0) + len(word)
+        if current:
+            lines.append(' '.join(current))
+    return lines
+
+
+def _pdf_escape(text):
+    latin = (text or '').encode('latin-1', 'replace').decode('latin-1')
+    return latin.replace('\\', '\\\\').replace('(', '\\(').replace(')', '\\)')
+
+
+def _generate_pure_pdf_bytes(proposal, company):
+    """Zero-dependency fallback PDF generator producing valid A4 PDF bytes."""
+    pages = []
+    current_ops = []
+    y = 800
+
+    def new_page():
+        nonlocal current_ops, y
+        if current_ops:
+            pages.append('\n'.join(current_ops))
+        current_ops = []
+        y = 800
+        draw_line(f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}', bold=True, size=12)
+        y -= 6
+
+    def ensure_space(needed=18):
+        if y - needed < 50:
+            new_page()
+
+    def draw_line(text, bold=False, size=10, x=48, step=14):
+        nonlocal y
+        ensure_space(step)
+        font = '/F2' if bold else '/F1'
+        current_ops.append(f'BT {font} {size} Tf 1 0 0 1 {x} {y} Tm ({_pdf_escape(text)}) Tj ET')
+        y -= step
+
+    def draw_wrapped(text, bold=False, size=10, x=48, max_chars=92):
+        for line in _wrap_text(text, max_chars=max_chars):
+            if not line:
+                draw_line('', size=size, step=8)
+            else:
+                draw_line(line, bold=bold, size=size, x=x, step=14)
+
+    new_page()
+
+    client = proposal.client
+    draw_line(f'Empresa: {company.company_name}', bold=True, size=11)
+    draw_line('AT.', bold=True, size=10)
+    draw_line(client.name.upper(), bold=True, size=10)
+    if client.building_or_reference:
+        draw_line(client.building_or_reference.upper(), bold=True, size=10)
+    if client.address:
+        draw_line(f'END.: {client.address.upper()}', bold=True, size=10)
+    if client.full_city_state:
+        draw_line(client.full_city_state.upper(), bold=True, size=10)
+    y -= 6
+    draw_line(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', size=10)
+    y -= 6
+
+    draw_line(proposal.title.upper(), bold=True, size=11)
+    y -= 4
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        draw_wrapped(intro)
+        y -= 4
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        draw_line('NORMAS REGULAMENTADORAS EXIGIDAS:', bold=True, size=10)
+        draw_wrapped(norms)
+        y -= 4
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        draw_line('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', bold=True, size=10)
+        draw_wrapped(comp)
+        y -= 4
+
+    draw_line('CONDIÇÃO DE PAGAMENTO', bold=True, size=10)
+    draw_line(f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', bold=True, size=10)
+    draw_line('2. FORMA DE PAGAMENTO:', size=10)
+    draw_line(
+        format_entry_payment_plain(proposal),
+        x=60,
+    )
+    draw_line(f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', x=60)
+    draw_line(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
+    draw_line(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
+    draw_line(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
+    y -= 4
+
+    notes = render_proposal_text(proposal.important_notes, proposal, company)
+    if notes:
+        draw_line('INFORMAÇÕES IMPORTANTES:', bold=True, size=10)
+        draw_wrapped(notes, size=9.5)
+        y -= 6
+
+    new_page()
+    draw_line(proposal.table_title.upper(), bold=True, size=11)
+    for item in proposal.items.all():
+        if proposal.has_dimensions_columns:
+            dims = (
+                f'Larg: {format_decimal_ptbr(item.width, 3)} | '
+                f'Alt: {format_decimal_ptbr(item.height, 3)} | '
+                f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
+            )
+            draw_line(f'Item {item.order} ({dims}) - {format_brl(item.total_price)}', bold=True, size=9)
+        else:
+            draw_line(f'Item {item.order} (Qtd: {item.quantity}) - {format_brl(item.total_price)}', bold=True, size=9)
+        draw_wrapped(item.description, size=9, x=60, max_chars=86)
+        y -= 2
+
+    draw_line(f'TOTAL: {format_brl(proposal.total_value)}', bold=True, size=11)
+    y -= 20
+    ensure_space(30)
+    draw_line('_______________________________          _______________________________', size=10)
+    draw_line(f'            CLIENTE                                  {company.signature_label}', bold=True, size=10)
+
+    if current_ops:
+        pages.append('\n'.join(current_ops))
+
+    objects = []
+    # 1: Catalog, 2: Pages, 3: Helvetica, 4: Helvetica-Bold
+    objects.append('1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj')
+    page_ids = []
+    next_id = 5
+    page_objs = []
+    for content in pages:
+        content_bytes = content.encode('latin-1', 'replace')
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_ids.append(f'{page_id} 0 R')
+        page_objs.append(
+            f'{page_id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
+            f'/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >> endobj'
+        )
+        page_objs.append(
+            f'{content_id} 0 obj << /Length {len(content_bytes)} >> stream\n{content}\nendstream endobj'
+        )
+
+    objects.append(f'2 0 obj << /Type /Pages /Kids [{" ".join(page_ids)}] /Count {len(page_ids)} >> endobj')
+    objects.append('3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj')
+    objects.append('4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> endobj')
+    objects.extend(page_objs)
+
+    buf = io.BytesIO()
+    buf.write(b'%PDF-1.4\n')
+    offsets = []
+    for obj in objects:
+        offsets.append(buf.tell())
+        buf.write(obj.encode('latin-1', 'replace') + b'\n')
+    xref_pos = buf.tell()
+    buf.write(f'xref\n0 {len(objects) + 1}\n'.encode('ascii'))
+    buf.write(b'0000000000 65535 f \n')
+    for off in offsets:
+        buf.write(f'{off:010d} 00000 n \n'.encode('ascii'))
+    buf.write(
+        f'trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF'.encode('ascii')
+    )
+    return buf.getvalue()
+
+
+def generate_proposal_pdf(proposal, company):
+    """Generates an A4 PDF matching the EBBEL technical/commercial proposal layout."""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.pdfgen import canvas as rl_canvas
+        from reportlab.platypus import (
+            Image as RLImage,
+            KeepInFrame,
+            PageBreak,
+            Paragraph,
+            SimpleDocTemplate,
+            Spacer,
+            Table,
+            TableStyle,
+        )
+    except ImportError:
+        return _generate_pure_pdf_bytes(proposal, company)
+
+    ref_header_text = f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}'
+
+    class _NumberedCanvas(rl_canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._saved_page_states = []
+
+        def showPage(self):
+            self._saved_page_states.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            num_pages = len(self._saved_page_states)
+            for state in self._saved_page_states:
+                self.__dict__.update(state)
+                self._draw_page_header(num_pages)
+                super().showPage()
+            super().save()
+
+        def _draw_page_header(self, page_count):
+            page_w, page_h = A4
+            y_pos = page_h - 11.5 * mm
+            self.saveState()
+            self.setFont('Helvetica-Bold', 10.5)
+            self.drawString(10 * mm, y_pos, ref_header_text)
+            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 10.5)
+            self.setLineWidth(0.7)
+            self.line(10 * mm, y_pos - 1.5, 10 * mm + text_w, y_pos - 1.5)
+
+            page_label = f'{self._pageNumber}-{page_count}'
+            self.setFont('Helvetica-Bold', 9.5)
+            self.drawRightString(page_w - 10 * mm, y_pos, page_label)
+            self.restoreState()
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=10 * mm,
+        rightMargin=10 * mm,
+        topMargin=17 * mm,
+        bottomMargin=11 * mm,
+        title=f'Proposta {proposal.reference_code}',
+    )
+
+    styles = getSampleStyleSheet()
+    normal = ParagraphStyle(
+        'PrumoNormal',
+        parent=styles['Normal'],
+        fontName='Helvetica',
+        fontSize=9.5,
+        leading=13.5,
+    )
+    intro_style = ParagraphStyle(
+        'PrumoIntro',
+        parent=normal,
+        firstLineIndent=12.5 * mm,
+    )
+    notes_style = ParagraphStyle(
+        'PrumoNotes',
+        parent=normal,
+        fontSize=9.5,
+        leading=9.5,
+        spaceBefore=0,
+        spaceAfter=1,
+    )
+    norm_bullet_style = ParagraphStyle(
+        'PrumoNormBullet',
+        parent=normal,
+        leftIndent=10,
+        bulletIndent=0,
+        spaceAfter=2,
+    )
+    bold_style = ParagraphStyle(
+        'PrumoBold',
+        parent=normal,
+        fontName='Helvetica-Bold',
+    )
+    center_bold_style = ParagraphStyle(
+        'PrumoCenterBold',
+        parent=bold_style,
+        alignment=TA_CENTER,
+    )
+    center_banner_style = ParagraphStyle(
+        'PrumoCenterBanner',
+        parent=center_bold_style,
+        fontSize=10.5,
+        textColor=colors.HexColor('#1e3a8a'),
+    )
+    payment_style = ParagraphStyle(
+        'PrumoPayment',
+        parent=normal,
+        leading=14.5,
+        spaceBefore=2,
+        spaceAfter=5,
+    )
+    payment_sub_style = ParagraphStyle(
+        'PrumoPaymentSub',
+        parent=normal,
+        leftIndent=14,
+        leading=14,
+        spaceBefore=1,
+        spaceAfter=4,
+    )
+    heading_style = ParagraphStyle(
+        'PrumoHeading',
+        parent=normal,
+        fontName='Helvetica-Bold',
+        fontSize=10,
+        spaceBefore=8,
+        spaceAfter=4,
+    )
+    ref_style = ParagraphStyle(
+        'PrumoRef',
+        parent=normal,
+        fontName='Helvetica-Bold',
+        fontSize=12,
+        spaceAfter=8,
+    )
+
+    def safe_p(txt, style=normal):
+        return Paragraph(xml_escape(txt).replace('\n', '<br/>'), style)
+
+    story = []
+    scope_story = []
+
+    client = proposal.client
+    client_lines = ['<b>AT.</b>', f'<b>{xml_escape(client.name.upper())}</b>']
+    if client.building_or_reference:
+        client_lines.append(f'<b>{xml_escape(client.building_or_reference.upper())}</b>')
+    if client.address:
+        client_lines.append(f'<b>END.: {xml_escape(client.address.upper())}</b>')
+    if client.full_city_state:
+        client_lines.append(f'<b>{xml_escape(client.full_city_state.upper())}</b>')
+    client_block = Paragraph('<br/>'.join(client_lines), normal)
+
+    logo_cell = Paragraph(f'<b>{xml_escape(company.company_name)}</b>', ref_style)
+    logo_buf = _load_logo_png_bytes(company)
+    if logo_buf is not None:
+        try:
+            logo_cell = RLImage(logo_buf, width=28 * mm, height=22 * mm, kind='proportional')
+        except Exception:
+            pass
+
+    header_table = Table([[logo_cell, client_block]], colWidths=[34 * mm, 156 * mm])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+    ]))
+    scope_story.append(header_table)
+    scope_story.append(Spacer(1, 7))
+
+    scope_story.append(safe_p(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.'))
+    scope_story.append(Spacer(1, 6))
+    scope_story.append(Paragraph(f'<u><b>{xml_escape(proposal.title.upper())}</b></u>', heading_style))
+    scope_story.append(Spacer(1, 3))
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        scope_story.append(safe_p(intro, intro_style))
+        scope_story.append(Spacer(1, 5))
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        scope_story.append(Paragraph('<u>NORMAS REGULAMENTADORAS EXIGIDAS:</u>', heading_style))
+        for line in _split_lines(norms):
+            clean = line.lstrip('-• ').strip()
+            scope_story.append(Paragraph(xml_escape(clean), norm_bullet_style, bulletText='-'))
+        scope_story.append(Spacer(1, 5))
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        scope_story.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
+        for line in _split_lines(comp):
+            scope_story.append(safe_p(line))
+        scope_story.append(Spacer(1, 5))
+
+    scope_story.append(Paragraph('<u><b>CONDIÇÃO DE PAGAMENTO</b></u>', heading_style))
+    scope_story.append(Paragraph(f'1. <u>VALOR DA PROPOSTA:</u> <b>{format_brl(proposal.total_value)}</b>.', payment_style))
+    scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
+    scope_story.append(
+        Paragraph(
+            format_entry_payment_html(proposal),
+            payment_sub_style,
+        )
+    )
+    scope_story.append(
+        Paragraph(
+            f'2.2 Pagamento à vista no ato do aceite no valor de <b>{format_brl(proposal.cash_value)}</b>.',
+            payment_sub_style,
+        )
+    )
+    scope_story.append(Paragraph(f'3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {xml_escape(format_material_deadline_text(proposal))}', payment_style))
+    scope_story.append(Paragraph(f'4. <u>PRAZO DE INSTALAÇÃO/ENTREGA:</u> {xml_escape(format_installation_deadline_text(proposal))}', payment_style))
+    scope_story.append(Paragraph(f'5. <u>VALIDADE DA PROPOSTA:</u> {proposal.validity_days} dias.', payment_style))
+    scope_story.append(Spacer(1, 6))
+
+    notes = render_proposal_text(proposal.important_notes, proposal, company)
+    if notes:
+        scope_story.append(Paragraph('<u><b>INFORMAÇÕES IMPORTANTES:</b></u>', heading_style))
+        for line in _split_lines(notes):
+            scope_story.append(safe_p(line, notes_style))
+
+    story.append(KeepInFrame(doc.width - 12, doc.height - 12, scope_story, mode='shrink', hAlign='LEFT', vAlign='TOP'))
+    story.append(PageBreak())
+
+    items = list(proposal.items.all())
+    if proposal.has_dimensions_columns:
+        rows = [
+            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', '', '', '', ''],
+            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total'],
+        ]
+        for item in items:
+            rows.append([
+                str(item.order),
+                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                str(item.quantity),
+                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                safe_p(item.description),
+                format_brl(item.total_price),
+            ])
+        rows.append(['', '', '', '', '', Paragraph('<b>Total</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)])
+        col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
+        table_style = [
+            ('SPAN', (0, 0), (-1, 0)),
+            ('SPAN', (0, -1), (4, -1)),
+            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+            ('ALIGN', (0, 2), (4, -2), 'CENTER'),
+            ('ALIGN', (6, 2), (6, -1), 'RIGHT'),
+            ('ALIGN', (5, -1), (5, -1), 'CENTER'),
+        ]
+    else:
+        rows = [
+            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', ''],
+            ['Item', 'Qtd', 'Descrição', 'Valor Total'],
+        ]
+        for item in items:
+            rows.append([str(item.order), str(item.quantity), safe_p(item.description), format_brl(item.total_price)])
+        rows.append(['', '', Paragraph('<b>Total</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)])
+        col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
+        table_style = [
+            ('SPAN', (0, 0), (-1, 0)),
+            ('SPAN', (0, -1), (1, -1)),
+            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+            ('ALIGN', (0, 2), (1, -2), 'CENTER'),
+            ('ALIGN', (3, 2), (3, -1), 'RIGHT'),
+            ('ALIGN', (2, -1), (2, -1), 'CENTER'),
+        ]
+
+    items_table = Table(rows, colWidths=col_widths, repeatRows=2)
+    items_table.setStyle(TableStyle([
+        *table_style,
+        ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+        ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    story.append(items_table)
+    story.append(Spacer(1, 34))
+
+    sig_table = Table(
+        [
+            [Paragraph('_______________________________', center_bold_style), Paragraph('_______________________________', center_bold_style)],
+            [Paragraph('<b>CLIENTE</b>', center_bold_style), Paragraph(f'<b>{xml_escape(company.signature_label)}</b>', center_bold_style)],
+        ],
+        colWidths=[95 * mm, 95 * mm],
+    )
+    sig_table.setStyle(TableStyle([
+        ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+    ]))
+    story.append(sig_table)
+
+    doc.build(story, canvasmaker=_NumberedCanvas)
+    return buf.getvalue()
+
+
+def _generate_pure_docx_bytes(proposal, company):
+    """Zero-dependency fallback OOXML (.docx) generator using zipfile."""
+    paragraphs = [
+        (f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}', True),
+        (f'Empresa: {company.company_name}', True),
+        ('AT.', True),
+        (proposal.client.name.upper(), True),
+    ]
+    if proposal.client.building_or_reference:
+        paragraphs.append((proposal.client.building_or_reference.upper(), True))
+    if proposal.client.address:
+        paragraphs.append((f'END.: {proposal.client.address.upper()}', True))
+    if proposal.client.full_city_state:
+        paragraphs.append((proposal.client.full_city_state.upper(), True))
+
+    paragraphs.extend([
+        (f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', False),
+        (proposal.title.upper(), True),
+    ])
+    for label, raw in [
+        ('', proposal.intro_text),
+        ('NORMAS REGULAMENTADORAS EXIGIDAS:', proposal.regulatory_norms),
+        ('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', proposal.technical_composition),
+    ]:
+        rendered = render_proposal_text(raw, proposal, company)
+        if rendered:
+            if label:
+                paragraphs.append((label, True))
+            for line in _split_lines(rendered):
+                paragraphs.append((line, False))
+
+    paragraphs.extend([
+        ('CONDIÇÃO DE PAGAMENTO', True),
+        (f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True),
+        ('2. FORMA DE PAGAMENTO:', False),
+        (f'2.1 Entrada de {format_decimal_ptbr(proposal.entry_percent, 0)}% no ato do aceite no valor de {format_brl(proposal.entry_value)} e restante na entrega.', False),
+        (f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', False),
+        (f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}', False),
+        (f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}', False),
+        (f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.', False),
+    ])
+
+    notes = render_proposal_text(proposal.important_notes, proposal, company)
+    if notes:
+        paragraphs.append(('INFORMAÇÕES IMPORTANTES:', True))
+        for line in _split_lines(notes):
+            paragraphs.append((line, False))
+
+    p_xml = []
+    for text, is_bold in paragraphs:
+        rpr = '<w:rPr><w:b/></w:rPr>' if is_bold else ''
+        p_xml.append(f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r></w:p>')
+    p_xml.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
+
+    if proposal.has_dimensions_columns:
+        headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
+        rows_data = [
+            [
+                str(i.order),
+                format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
+                format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
+                str(i.quantity),
+                format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                i.description,
+                format_brl(i.total_price),
+            ]
+            for i in proposal.items.all()
+        ]
+        rows_data.append(['', '', '', '', '', 'Total', format_brl(proposal.total_value)])
+    else:
+        headers = ['Item', 'Qtd', 'Descrição', 'Valor Total']
+        rows_data = [
+            [str(i.order), str(i.quantity), i.description, format_brl(i.total_price)]
+            for i in proposal.items.all()
+        ]
+        rows_data.append(['', '', 'Total', format_brl(proposal.total_value)])
+
+    def make_row(cells, bold=False):
+        rpr = '<w:rPr><w:b/></w:rPr>' if bold else ''
+        cells_xml = ''.join(
+            f'<w:tc><w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(c)}</w:t></w:r></w:p></w:tc>'
+            for c in cells
+        )
+        return f'<w:tr>{cells_xml}</w:tr>'
+
+    tbl_xml = (
+        '<w:tbl><w:tblPr><w:tblBorders>'
+        '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
+        '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
+        '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
+        '</w:tblBorders></w:tblPr>'
+        + make_row(headers, bold=True)
+        + ''.join(make_row(r, bold=(idx == len(rows_data) - 1)) for idx, r in enumerate(rows_data))
+        + '</w:tbl>'
+    )
+
+    sig_xml = (
+        f'<w:p><w:r><w:t xml:space="preserve">_________________________          _________________________</w:t></w:r></w:p>'
+        f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">CLIENTE                                    {xml_escape(company.signature_label)}</w:t></w:r></w:p>'
+    )
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{"".join(p_xml)}{tbl_xml}{sig_xml}<w:sectPr/></w:body></w:document>'
+    )
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        '</Relationships>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('[Content_Types].xml', content_types)
+        zf.writestr('_rels/.rels', rels)
+        zf.writestr('word/document.xml', document_xml)
+    return buf.getvalue()
+
+
+def _add_docx_field(paragraph, field_name):
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    run = paragraph.add_run()
+    run.bold = True
+    fld_begin = OxmlElement('w:fldChar')
+    fld_begin.set(qn('w:fldCharType'), 'begin')
+    instr = OxmlElement('w:instrText')
+    instr.set(qn('xml:space'), 'preserve')
+    instr.text = f' {field_name} '
+    fld_sep = OxmlElement('w:fldChar')
+    fld_sep.set(qn('w:fldCharType'), 'separate')
+    fld_end = OxmlElement('w:fldChar')
+    fld_end.set(qn('w:fldCharType'), 'end')
+    run._r.append(fld_begin)
+    run._r.append(instr)
+    run._r.append(fld_sep)
+    run._r.append(fld_end)
+
+
+def generate_proposal_docx(proposal, company):
+    """Generates an editable Word (.docx) proposal document."""
+    try:
+        from docx import Document
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Mm, Pt
+    except ImportError:
+        return _generate_pure_docx_bytes(proposal, company)
+
+    doc = Document()
+    for section in doc.sections:
+        section.page_width = Mm(210)
+        section.page_height = Mm(297)
+        section.top_margin = Mm(10)
+        section.bottom_margin = Mm(10)
+        section.left_margin = Mm(10)
+        section.right_margin = Mm(10)
+        section.header_distance = Mm(6)
+
+        hdr = section.header
+        hdr_tbl = hdr.add_table(rows=1, cols=2, width=Mm(190))
+        hdr_left, hdr_right = hdr_tbl.rows[0].cells
+        hp_l = hdr_left.paragraphs[0]
+        r_ref = hp_l.add_run(f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}')
+        r_ref.bold = True
+        r_ref.underline = True
+        r_ref.font.size = Pt(11)
+
+        hp_r = hdr_right.paragraphs[0]
+        hp_r.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        _add_docx_field(hp_r, 'PAGE')
+        r_dash = hp_r.add_run('-')
+        r_dash.bold = True
+        _add_docx_field(hp_r, 'NUMPAGES')
+
+    normal_style = doc.styles['Normal']
+    normal_style.font.name = 'Calibri'
+    normal_style.font.size = Pt(9.5)
+    normal_style.paragraph_format.space_before = Pt(0)
+    normal_style.paragraph_format.space_after = Pt(2.5)
+    normal_style.paragraph_format.line_spacing = 1.08
+
+    header_tbl = doc.add_table(rows=1, cols=2)
+    left_cell, right_cell = header_tbl.rows[0].cells
+    logo_buf = _load_logo_png_bytes(company)
+    if logo_buf is not None:
+        try:
+            left_cell.paragraphs[0].add_run().add_picture(logo_buf, width=Mm(26))
+        except Exception:
+            left_cell.paragraphs[0].add_run(company.company_name).bold = True
+    else:
+        left_cell.paragraphs[0].add_run(company.company_name).bold = True
+
+    client = proposal.client
+    rp = right_cell.paragraphs[0]
+    for line in [
+        'AT.',
+        client.name.upper(),
+        client.building_or_reference.upper() if client.building_or_reference else '',
+        f'END.: {client.address.upper()}' if client.address else '',
+        client.full_city_state.upper() if client.full_city_state else '',
+    ]:
+        if line:
+            run = rp.add_run(line + '\n')
+            run.bold = True
+
+    doc.add_paragraph(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.')
+
+    p_title = doc.add_paragraph()
+    p_title.paragraph_format.space_before = Pt(3)
+    p_title.paragraph_format.space_after = Pt(2)
+    r_title = p_title.add_run(proposal.title.upper())
+    r_title.bold = True
+    r_title.underline = True
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        p_intro = doc.add_paragraph(intro)
+        p_intro.paragraph_format.first_line_indent = Mm(12.5)
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(4)
+        p.paragraph_format.space_after = Pt(2)
+        p.add_run('NORMAS REGULAMENTADORAS EXIGIDAS:').underline = True
+        for line in _split_lines(norms):
+            clean = line.lstrip('-• ').strip()
+            p_norm = doc.add_paragraph(f'-  {clean}')
+            p_norm.paragraph_format.left_indent = Mm(4.5)
+            p_norm.paragraph_format.first_line_indent = Mm(-4.5)
+            p_norm.paragraph_format.space_after = Pt(1.5)
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(4)
+        p.paragraph_format.space_after = Pt(2)
+        p.add_run('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:').underline = True
+        for line in _split_lines(comp):
+            doc.add_paragraph(line)
+
+    p_cond = doc.add_paragraph()
+    p_cond.paragraph_format.space_before = Pt(4)
+    p_cond.paragraph_format.space_after = Pt(2)
+    r_cond = p_cond.add_run('CONDIÇÃO DE PAGAMENTO')
+    r_cond.bold = True
+    r_cond.underline = True
+
+    def add_pay_p(text=None, indent=0):
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(1)
+        p.paragraph_format.space_after = Pt(2.5)
+        p.paragraph_format.line_spacing = 1.1
+        if indent:
+            p.paragraph_format.left_indent = Mm(indent)
+        if text:
+            p.add_run(text)
+        return p
+
+    p_val = add_pay_p()
+    p_val.add_run('1. VALOR DA PROPOSTA: ')
+    p_val.add_run(f'{format_brl(proposal.total_value)}.').bold = True
+
+    add_pay_p('2. FORMA DE PAGAMENTO:')
+    add_pay_p(
+        format_entry_payment_plain(proposal),
+        indent=6,
+    )
+    add_pay_p(
+        f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.',
+        indent=6,
+    )
+    add_pay_p(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
+    add_pay_p(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
+    add_pay_p(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
+
+    notes = render_proposal_text(proposal.important_notes, proposal, company)
+    if notes:
+        p_n = doc.add_paragraph()
+        p_n.paragraph_format.space_before = Pt(4)
+        p_n.paragraph_format.space_after = Pt(2)
+        r_n = p_n.add_run('INFORMAÇÕES IMPORTANTES:')
+        r_n.bold = True
+        r_n.underline = True
+        for line in _split_lines(notes):
+            pn_line = doc.add_paragraph()
+            pn_line.paragraph_format.space_before = Pt(0)
+            pn_line.paragraph_format.space_after = Pt(1)
+            pn_line.paragraph_format.line_spacing = 1.0
+            rn_line = pn_line.add_run(line)
+            rn_line.font.size = Pt(9.5)
+
+    doc.add_page_break()
+    items = list(proposal.items.all())
+    cols = 7 if proposal.has_dimensions_columns else 4
+    tbl = doc.add_table(rows=2, cols=cols)
+    tbl.style = 'Table Grid'
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+
+    title_cell = tbl.rows[0].cells[0]
+    title_cell.merge(tbl.rows[0].cells[-1])
+    tp = title_cell.paragraphs[0]
+    tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    tp.add_run(proposal.table_title).bold = True
+
+    headers = (
+        ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
+        if proposal.has_dimensions_columns
+        else ['Item', 'Qtd', 'Descrição', 'Valor Total']
+    )
+    for idx, h in enumerate(headers):
+        cp = tbl.rows[1].cells[idx].paragraphs[0]
+        cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        cp.add_run(h).bold = True
+
+    for item in items:
+        row_cells = tbl.add_row().cells
+        if proposal.has_dimensions_columns:
+            vals = [
+                str(item.order),
+                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                str(item.quantity),
+                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                item.description,
+                format_brl(item.total_price),
+            ]
+        else:
+            vals = [str(item.order), str(item.quantity), item.description, format_brl(item.total_price)]
+        for idx, v in enumerate(vals):
+            row_cells[idx].text = v
+
+    total_cells = tbl.add_row().cells
+    total_cells[0].merge(total_cells[cols - 3])
+    total_cells[cols - 2].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    total_cells[cols - 2].paragraphs[0].add_run('Total').bold = True
+    total_cells[cols - 1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    total_cells[cols - 1].paragraphs[0].add_run(format_brl(proposal.total_value)).bold = True
+
+    doc.add_paragraph('')
+    sig_tbl = doc.add_table(rows=1, cols=2)
+    sig_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for idx, label in enumerate(['CLIENTE', company.signature_label]):
+        sp = sig_tbl.rows[0].cells[idx].paragraphs[0]
+        sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        sp.add_run('__________________________\n')
+        sp.add_run(label).bold = True
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()

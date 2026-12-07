@@ -1,0 +1,171 @@
+from decimal import Decimal, InvalidOperation
+from django import forms
+from .models import Proposal
+from .services import format_decimal_ptbr
+
+
+class ProposalForm(forms.ModelForm):
+    entry_percent = forms.IntegerField(
+        label='Entrada (%)',
+        min_value=0,
+        max_value=100,
+        initial=50,
+        error_messages={'invalid': 'Informe apenas números inteiros (ex: 0, 5, 15, 50).'},
+        widget=forms.NumberInput(attrs={
+            'min': '0',
+            'max': '100',
+            'step': '1',
+            'inputmode': 'numeric',
+            'data-integer-only': '1',
+        }),
+    )
+    cash_discount_percent = forms.IntegerField(
+        label='Desconto à Vista (%)',
+        min_value=0,
+        max_value=100,
+        initial=5,
+        error_messages={'invalid': 'Informe apenas números inteiros (ex: 0, 5, 15, 50).'},
+        widget=forms.NumberInput(attrs={
+            'min': '0',
+            'max': '100',
+            'step': '1',
+            'inputmode': 'numeric',
+            'data-integer-only': '1',
+        }),
+    )
+    custom_cash_value = forms.CharField(
+        label='Valor à Vista Manual (opcional)',
+        required=False,
+        widget=forms.TextInput(attrs={
+            'placeholder': '0,00',
+            'data-thousands': '2',
+            'inputmode': 'decimal',
+        }),
+    )
+    client_name = forms.CharField(
+        label='Cliente',
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(attrs={
+            'placeholder': 'Ex: Sr. Igor Florenzano',
+            'list': 'clients-datalist',
+            'autocomplete': 'off',
+        }),
+    )
+    client_building = forms.CharField(
+        label='Empreendimento / Complemento',
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: Village Moon, Apt 702'}),
+    )
+    client_address = forms.CharField(
+        label='Endereço',
+        max_length=255,
+        required=False,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: Av. Visc. de Souza Franco, 625'}),
+    )
+    client_neighborhood = forms.CharField(
+        label='Bairro',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: Umarizal'}),
+    )
+    client_city = forms.CharField(
+        label='Cidade do Cliente',
+        max_length=100,
+        required=False,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: Belém'}),
+    )
+    client_state = forms.CharField(
+        label='UF',
+        max_length=2,
+        required=False,
+        widget=forms.TextInput(attrs={'placeholder': 'PA'}),
+    )
+
+    class Meta:
+        model = Proposal
+        fields = [
+            'reference_code',
+            'title',
+            'city',
+            'issue_date',
+            'intro_text',
+            'regulatory_norms',
+            'technical_composition',
+            'important_notes',
+            'entry_percent',
+            'installments_count',
+            'cash_discount_percent',
+            'custom_cash_value',
+            'material_deadline_days',
+            'installation_deadline_days',
+            'validity_days',
+            'table_title',
+            'has_dimensions_columns',
+        ]
+        widgets = {
+            'title': forms.TextInput(attrs={'placeholder': 'Ex: Esquadrias'}),
+            'issue_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+            'intro_text': forms.Textarea(attrs={'rows': 3}),
+            'regulatory_norms': forms.Textarea(attrs={'rows': 4}),
+            'technical_composition': forms.Textarea(attrs={'rows': 4}),
+            'important_notes': forms.Textarea(attrs={'rows': 6}),
+            'installments_count': forms.NumberInput(attrs={'min': '1', 'step': '1'}),
+            'material_deadline_days': forms.NumberInput(attrs={'min': '0', 'step': '1'}),
+            'installation_deadline_days': forms.NumberInput(attrs={'min': '0', 'step': '1'}),
+            'validity_days': forms.NumberInput(attrs={'min': '0', 'step': '1'}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['issue_date'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
+        self.fields['installments_count'].required = False
+        for pct_field in ('entry_percent', 'cash_discount_percent'):
+            val = self.initial.get(pct_field)
+            if (val is None or val == '') and self.instance and self.instance.pk:
+                val = getattr(self.instance, pct_field, None)
+            if val is not None and val != '':
+                try:
+                    self.initial[pct_field] = int(round(Decimal(str(val))))
+                except (InvalidOperation, ValueError):
+                    pass
+        if self.instance and self.instance.pk and self.instance.custom_cash_value is not None:
+            self.initial['custom_cash_value'] = format_decimal_ptbr(self.instance.custom_cash_value, 2)
+        if self.instance and self.instance.pk and self.instance.client_id:
+            c = self.instance.client
+            self.fields['client_name'].initial = c.name
+            self.fields['client_building'].initial = c.building_or_reference
+            self.fields['client_address'].initial = c.address
+            self.fields['client_neighborhood'].initial = c.neighborhood
+            self.fields['client_city'].initial = c.city
+            self.fields['client_state'].initial = c.state
+
+    def clean_custom_cash_value(self):
+        raw = (self.cleaned_data.get('custom_cash_value') or '').strip()
+        if not raw:
+            return None
+        cleaned = raw.replace('R$', '').replace(' ', '')
+        if ',' in cleaned and '.' in cleaned:
+            cleaned = cleaned.replace('.', '').replace(',', '.')
+        elif ',' in cleaned:
+            cleaned = cleaned.replace(',', '.')
+        try:
+            val = Decimal(cleaned)
+        except InvalidOperation:
+            raise forms.ValidationError('Informe um valor válido.')
+        if val < 0:
+            raise forms.ValidationError('O valor não pode ser negativo.')
+        return val.quantize(Decimal('0.01'))
+
+    def clean_installments_count(self):
+        val = self.cleaned_data.get('installments_count')
+        return max(1, int(val)) if val else 1
+
+    def clean(self):
+        cleaned = super().clean()
+        name = (cleaned.get('client_name') or '').strip()
+        legacy_client = self.data.get('client') if hasattr(self, 'data') and self.data else None
+        if not name and not legacy_client:
+            self.add_error('client_name', 'Informe o nome do cliente.')
+        return cleaned
