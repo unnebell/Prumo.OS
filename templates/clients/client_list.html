@@ -1,0 +1,58 @@
+{% extends 'base.html' %}
+
+{% block title %}Clientes — Prumo.OS{% endblock %}
+{% block topbar_title %}Clientes{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Clientes</h1>
+    <p class="page-subtitle">Cadastre clientes e acompanhe todo o histórico de propostas enviadas para cada um.</p>
+  </div>
+  <a href="{% url 'clients:create' %}" class="btn btn-primary">+ Novo Cliente</a>
+</div>
+
+<div class="card">
+  <form method="get" class="actions-row" style="margin-bottom:14px;">
+    <input type="text" name="q" value="{{ query }}" placeholder="Buscar por nome, CPF/CNPJ, cidade ou empreendimento..." class="input-inline" style="max-width:420px;">
+    <button type="submit" class="btn">Buscar</button>
+    {% if query %}<a href="{% url 'clients:list' %}" class="btn">Limpar</a>{% endif %}
+  </form>
+
+  {% if clients %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Empreendimento / Ref.</th>
+            <th>Cidade / UF</th>
+            <th>Contato</th>
+            <th>Propostas</th>
+            <th>Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for client in clients %}
+            <tr>
+              <td><a href="{% url 'clients:detail' client.pk %}"><strong>{{ client.name }}</strong></a></td>
+              <td>{{ client.building_or_reference|default:"-" }}</td>
+              <td>{{ client.full_city_state|default:"-" }}</td>
+              <td>{{ client.phone|default:client.email|default:"-" }}</td>
+              <td><span class="badge">{{ client.proposals.count }}</span></td>
+              <td>
+                <div class="actions-row">
+                  <a href="{% url 'clients:detail' client.pk %}" class="btn btn-sm">Ver Histórico</a>
+                  <a href="{% url 'clients:edit' client.pk %}" class="btn btn-sm">Editar</a>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Nenhum cliente encontrado.</p>
+  {% endif %}
+</div>
+{% endblock %}

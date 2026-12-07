@@ -1,0 +1,75 @@
+{% extends 'base.html' %}
+
+{% block title %}{% if is_edit %}Editar Cliente{% else %}Novo Cliente{% endif %} — Prumo.OS{% endblock %}
+{% block topbar_title %}{% if is_edit %}Editar Cliente{% else %}Novo Cliente{% endif %}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{% if is_edit %}Editar {{ client.name }}{% else %}Cadastrar Cliente{% endif %}</h1>
+    <p class="page-subtitle">Esses dados preenchem automaticamente o bloco "AT." das propostas.</p>
+  </div>
+  <a href="{% url 'clients:list' %}" class="btn">Voltar</a>
+</div>
+
+<form method="post" class="card">
+  {% csrf_token %}
+  {% if form.errors %}
+    <div class="alert alert-error" style="margin-bottom:14px;">Verifique os campos destacados abaixo.</div>
+  {% endif %}
+
+  <div class="form-grid">
+    <div class="form-group">
+      <label for="{{ form.name.id_for_label }}">Nome / Razão Social *</label>
+      {{ form.name }}
+      {{ form.name.errors }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.document.id_for_label }}">CPF / CNPJ</label>
+      {{ form.document }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.phone.id_for_label }}">Telefone / WhatsApp</label>
+      {{ form.phone }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.email.id_for_label }}">E-mail</label>
+      {{ form.email }}
+    </div>
+  </div>
+
+  <div class="form-grid">
+    <div class="form-group">
+      <label for="{{ form.building_or_reference.id_for_label }}">Empreendimento / Complemento</label>
+      {{ form.building_or_reference }}
+      <span class="form-help">Ex.: VILLAGE MOON, APT 702</span>
+    </div>
+    <div class="form-group">
+      <label for="{{ form.address.id_for_label }}">Endereço</label>
+      {{ form.address }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.neighborhood.id_for_label }}">Bairro</label>
+      {{ form.neighborhood }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.city.id_for_label }}">Cidade</label>
+      {{ form.city }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.state.id_for_label }}">UF</label>
+      {{ form.state }}
+    </div>
+  </div>
+
+  <div class="form-group">
+    <label for="{{ form.notes.id_for_label }}">Observações</label>
+    {{ form.notes }}
+  </div>
+
+  <div class="actions-row">
+    <button type="submit" class="btn btn-primary">Salvar Cliente</button>
+    <a href="{% url 'clients:list' %}" class="btn">Cancelar</a>
+  </div>
+</form>
+{% endblock %}
