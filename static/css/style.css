@@ -107,6 +107,19 @@ a:hover {
   font-size: 1.05rem;
 }
 
+.brand-logo {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.brand-logo-sidebar {
+  background: rgba(255, 255, 255, 0.94);
+  padding: 3px;
+  border-radius: 8px;
+}
+
 .brand-name {
   font-weight: 700;
   font-size: 1.15rem;
@@ -184,11 +197,11 @@ a:hover {
 }
 
 .theme-switcher {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   background: var(--surface-alt);
-  padding: 4px;
+  padding: 3px;
   border-radius: 8px;
   border: 1px solid var(--border);
 }
@@ -197,11 +210,20 @@ a:hover {
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  padding: 5px 10px;
+  width: 32px;
+  height: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border-radius: 6px;
-  font-size: 0.82rem;
-  font-weight: 600;
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.theme-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
 }
 
 .theme-btn.active {
@@ -350,6 +372,153 @@ a:hover {
 .badge-sent { background: #dbeafe; color: #1e40af; }
 .badge-approved { background: #dcfce7; color: #166534; }
 .badge-rejected { background: #fee2e2; color: #991b1b; }
+.badge-created { background: #dcfce7; color: #166534; }
+.badge-updated { background: #dbeafe; color: #1e40af; }
+.badge-duplicated { background: #fef3c7; color: #92400e; }
+.badge-deleted { background: #fee2e2; color: #991b1b; }
+
+.user-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.login-body {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.login-shell {
+  width: 100%;
+  max-width: 400px;
+}
+
+.login-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 26px 26px 24px;
+  box-shadow: var(--shadow);
+}
+
+.login-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.login-user-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  color: var(--primary);
+  font-size: 0.82rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.login-user-preview[hidden] {
+  display: none;
+}
+
+.login-user-preview.not-found {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
+  color: var(--danger);
+}
+
+.login-user-preview.not-found .login-user-dot {
+  background: var(--danger);
+}
+
+.login-user-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--success);
+}
+
+.login-form .form-group {
+  margin-bottom: 14px;
+}
+
+.login-form .form-group label {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.login-submit {
+  width: 100%;
+  height: 40px;
+  margin-top: 4px;
+  font-size: 0.92rem;
+}
+
+.login-theme-corner {
+  position: fixed;
+  top: 18px;
+  right: 20px;
+  z-index: 30;
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap input {
+  padding-right: 40px !important;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+
+.password-toggle-btn:hover {
+  color: var(--text);
+  background: color-mix(in srgb, var(--surface-alt) 80%, transparent);
+}
+
+.password-toggle-btn [hidden] {
+  display: none;
+}
 
 .table-wrap {
   overflow-x: auto;
@@ -1029,6 +1198,7 @@ table.data-table th {
 }
 
 .form-group input[type="text"],
+.form-group input[type="password"],
 .form-group input[type="email"],
 .form-group input[type="number"],
 .form-group input[type="date"],
@@ -1036,13 +1206,28 @@ table.data-table th {
 .form-group textarea,
 .input-inline {
   width: 100%;
-  padding: 8px 10px;
-  border-radius: 7px;
+  padding: 9px 12px;
+  border-radius: 8px;
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
   font-family: inherit;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+}
+
+.form-group input[type="text"]:focus,
+.form-group input[type="password"]:focus,
+.form-group input[type="email"]:focus,
+.form-group input[type="number"]:focus,
+.form-group input[type="date"]:focus,
+.form-group select:focus,
+.form-group textarea:focus,
+.input-inline:focus {
+  outline: none;
+  border-color: var(--primary);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
 .form-group input[type="color"] {
