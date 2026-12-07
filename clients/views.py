@@ -1,6 +1,7 @@
 from django.contrib import messages
 from django.db.models import Q
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import ClientForm
@@ -56,13 +57,26 @@ def client_edit(request, pk):
 @require_POST
 def client_delete(request, pk):
     client = get_object_or_404(Client, pk=pk)
+    next_url = request.POST.get('next', '').strip()
+    is_safe_next = bool(
+        next_url
+        and url_has_allowed_host_and_scheme(
+            next_url,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        )
+    )
     if client.proposals.exists():
         messages.error(
             request,
             f'Não é possível excluir "{client.name}" pois existem propostas vinculadas a este cliente.',
         )
+        if is_safe_next:
+            return redirect(next_url)
         return redirect('clients:detail', pk=client.pk)
     name = client.name
     client.delete()
     messages.success(request, f'Cliente "{name}" removido.')
+    if is_safe_next:
+        return redirect(next_url)
     return redirect('clients:list')

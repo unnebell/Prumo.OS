@@ -11,7 +11,6 @@ class Client(models.Model):
         'Empreendimento / Complemento',
         max_length=200,
         blank=True,
-        help_text='Ex.: VILLAGE MOON, APT 702',
     )
     address = models.CharField('Endereço', max_length=255, blank=True)
     neighborhood = models.CharField('Bairro', max_length=100, blank=True)

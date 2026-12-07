@@ -29,7 +29,7 @@
             <th>Cidade / UF</th>
             <th>Contato</th>
             <th>Propostas</th>
-            <th>Ações</th>
+            <th class="col-actions">Ações</th>
           </tr>
         </thead>
         <tbody>
@@ -40,10 +40,29 @@
               <td>{{ client.full_city_state|default:"-" }}</td>
               <td>{{ client.phone|default:client.email|default:"-" }}</td>
               <td><span class="badge">{{ client.proposals.count }}</span></td>
-              <td>
-                <div class="actions-row">
-                  <a href="{% url 'clients:detail' client.pk %}" class="btn btn-sm">Ver Histórico</a>
-                  <a href="{% url 'clients:edit' client.pk %}" class="btn btn-sm">Editar</a>
+              <td class="col-actions">
+                <div class="proposal-actions">
+                  <a href="{% url 'clients:detail' client.pk %}" class="action-btn">Ver Histórico</a>
+                  <a href="{% url 'clients:edit' client.pk %}" class="action-btn">Editar</a>
+                  <form method="post"
+                        action="{% url 'clients:delete' client.pk %}"
+                        class="action-inline-form"
+                        onsubmit="return confirm('Tem certeza que deseja excluir o cliente {{ client.name|escapejs }}?');">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit"
+                            class="action-btn action-btn-icon action-btn-danger"
+                            title="Excluir cliente"
+                            aria-label="Excluir cliente {{ client.name }}">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2.5 4.2h11"></path>
+                        <path d="M6 4.2V2.8a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4"></path>
+                        <path d="M4.2 4.2l.7 8.5a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.7-8.5"></path>
+                        <path d="M6.7 7v4"></path>
+                        <path d="M9.3 7v4"></path>
+                      </svg>
+                    </button>
+                  </form>
                 </div>
               </td>
             </tr>

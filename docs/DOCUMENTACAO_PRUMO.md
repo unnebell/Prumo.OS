@@ -119,11 +119,11 @@ Nos três canais de saída, o documento segue a mesma regra estrutural:
 
 ## 6. Comandos Úteis e Suíte de Testes
 
-### Popular / atualizar normas ABNT e proposta exemplo
+### Popular / atualizar normas ABNT
 ```powershell
 .\venv\Scripts\python.exe manage.py seed_prumo
 ```
-O comando é idempotente: atualiza os registros de `NormPreset` via `update_or_create` e cria a proposta de exemplo (`260K_26`) caso ainda não exista.
+O comando é idempotente: atualiza os registros de `NormPreset` via `update_or_create` e garante a configuração inicial da empresa sem criar clientes ou propostas fictícias.
 
 ### Testes automatizados (`proposals/tests.py`)
 A suíte `PrumoSystemTests` executa **8 testes** integrados cobrindo:

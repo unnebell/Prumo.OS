@@ -47,7 +47,7 @@ class ProposalForm(forms.ModelForm):
         max_length=200,
         required=False,
         widget=forms.TextInput(attrs={
-            'placeholder': 'Ex: Sr. Igor Florenzano',
+            'placeholder': 'Nome do cliente ou empresa',
             'list': 'clients-datalist',
             'autocomplete': 'off',
         }),
@@ -56,31 +56,31 @@ class ProposalForm(forms.ModelForm):
         label='Empreendimento / Complemento',
         max_length=200,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Ex: Village Moon, Apt 702'}),
+        widget=forms.TextInput(attrs={'placeholder': 'Obra, edifício ou referência'}),
     )
     client_address = forms.CharField(
         label='Endereço',
         max_length=255,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Ex: Av. Visc. de Souza Franco, 625'}),
+        widget=forms.TextInput(attrs={'placeholder': 'Rua, avenida e número'}),
     )
     client_neighborhood = forms.CharField(
         label='Bairro',
         max_length=100,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Ex: Umarizal'}),
+        widget=forms.TextInput(attrs={'placeholder': 'Bairro'}),
     )
     client_city = forms.CharField(
         label='Cidade do Cliente',
         max_length=100,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Ex: Belém'}),
+        widget=forms.TextInput(attrs={'placeholder': 'Cidade'}),
     )
     client_state = forms.CharField(
         label='UF',
         max_length=2,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'PA'}),
+        widget=forms.TextInput(attrs={'placeholder': 'UF'}),
     )
 
     class Meta:

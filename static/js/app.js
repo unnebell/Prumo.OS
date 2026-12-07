@@ -637,8 +637,8 @@
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="${nextOrder}" min="1"></td>
-      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="1,400" data-thousands="3" inputmode="decimal"></td>
-      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="1,900" data-thousands="3" inputmode="decimal"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
       <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="${itemData?.quantity ?? 1}" min="1"></td>
       <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
       <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço"></textarea></td>

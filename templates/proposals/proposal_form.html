@@ -99,37 +99,6 @@
     </div>
   </div>
 
-  {% if var_rows %}
-  <details class="minimal-details" open>
-    <summary>Campos específicos do modelo</summary>
-    <div class="minimal-details-body">
-      <div id="proposal-vars-body" class="var-fields-grid" style="margin-top:0;">
-        {% for v in var_rows %}
-          <div class="var-field-card">
-            <div class="var-field-header">
-              <label>{{ v.label }}</label>
-              <button type="button" class="btn-icon-remove remove-row-btn" title="Remover campo">×</button>
-            </div>
-            <input type="hidden" name="prop_var_key[]" value="{{ v.key }}">
-            <input type="text" class="input-inline" name="prop_var_val[]" value="{{ v.value }}" placeholder="Digite o valor...">
-          </div>
-        {% endfor %}
-      </div>
-      <div style="margin-top:12px;">
-        <button type="button" id="add-proposal-var-btn" class="btn btn-sm">+ Adicionar campo extra</button>
-      </div>
-    </div>
-  </details>
-  {% else %}
-  <details class="minimal-details">
-    <summary>Campos extras opcionais</summary>
-    <div class="minimal-details-body">
-      <div id="proposal-vars-body" class="var-fields-grid" style="margin-top:0;"></div>
-      <button type="button" id="add-proposal-var-btn" class="btn btn-sm">+ Adicionar campo extra</button>
-    </div>
-  </details>
-  {% endif %}
-
   <div class="editor-section">
     <div class="editor-section-header">
       <h2 class="editor-step-title"><span class="step-num">2</span> Conteúdo Técnico e Comercial</h2>
@@ -291,7 +260,7 @@
         <button type="button" id="close-paste-box-btn" class="btn-icon-remove" title="Fechar">×</button>
       </div>
       <div class="selector-strip-body">
-        <textarea id="paste-spreadsheet-textarea" class="input-inline" rows="4" placeholder="Exemplo: 1	1,400	1,900	1	2,66	Box Nobre 8mm	4130,00"></textarea>
+        <textarea id="paste-spreadsheet-textarea" class="input-inline" rows="4" placeholder="Cole aqui as linhas copiadas do Excel (Item, Largura, Altura, Qtd, m², Descrição, Valor Total)"></textarea>
         <div class="actions-row" style="margin-top:8px;">
           <button type="button" id="apply-pasted-spreadsheet-btn" class="btn btn-sm btn-primary">Aplicar na Tabela</button>
         </div>
@@ -349,8 +318,8 @@
           {% empty %}
             <tr>
               <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="1" min="1"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="1,400" data-thousands="3" inputmode="decimal"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="1,900" data-thousands="3" inputmode="decimal"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
               <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="1" min="1"></td>
               <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
               <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço"></textarea></td>
