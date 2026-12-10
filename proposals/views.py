@@ -1,3 +1,5 @@
+import re
+import unicodedata
 from decimal import Decimal, InvalidOperation
 
 from django.contrib import messages
@@ -24,8 +26,10 @@ from .models import (
     Proposal,
     ProposalItem,
     ProposalLog,
+    ProposalRecipient,
 )
 from .services import (
+    format_acceptance_date_br,
     format_brl,
     format_date_ptbr,
     format_decimal_ptbr,
@@ -33,6 +37,10 @@ from .services import (
     format_material_deadline_text,
     generate_proposal_docx,
     generate_proposal_pdf,
+    generate_service_order_docx,
+    generate_service_order_pdf,
+    get_proposal_header_lines,
+    get_proposal_recipient_lines,
     parse_spreadsheet_file,
     parse_spreadsheet_text,
     render_proposal_text,
@@ -53,14 +61,71 @@ def _parse_decimal(raw_val, default=None):
         return default
 
 
-def _next_reference_code():
+def _ascii_letters(text):
+    normalized = unicodedata.normalize('NFKD', (text or '').strip())
+    return ''.join(ch.upper() for ch in normalized if 'A' <= ch.upper() <= 'Z')
+
+
+def _user_initial(user):
+    if not user or not getattr(user, 'is_authenticated', False):
+        return 'P'
+    user_model = get_user_model()
+    used_codes = set()
+    assigned = {}
+    for u in user_model.objects.select_related('profile').order_by('profile__code', 'id'):
+        letters = _ascii_letters(getattr(u, 'username', ''))
+        if not letters:
+            continue
+        code = None
+        for length in range(1, len(letters) + 1):
+            cand = letters[:length]
+            if cand not in used_codes:
+                code = cand
+                break
+        if code is None:
+            idx = 2
+            while f'{letters}{idx}' in used_codes:
+                idx += 1
+            code = f'{letters}{idx}'
+        used_codes.add(code)
+        assigned[u.pk] = code
+
+    if getattr(user, 'pk', None) in assigned:
+        return assigned[user.pk]
+    letters = _ascii_letters(getattr(user, 'username', ''))
+    return letters[0] if letters else 'P'
+
+
+def _next_reference_code(user=None):
     year_suffix = timezone.localdate().strftime('%y')
-    base = 260 + Proposal.objects.count() + 1
-    candidate = f'{base}K_{year_suffix}'
-    while Proposal.objects.filter(reference_code=candidate).exists():
-        base += 1
-        candidate = f'{base}K_{year_suffix}'
-    return candidate
+    initial = _user_initial(user)
+    seq = 0
+    while True:
+        candidate = f'{seq:03d}{initial}_{year_suffix}'
+        if not Proposal.objects.filter(reference_code=candidate).exists():
+            return candidate
+        seq += 1
+
+
+def _next_duplicate_reference_code(source_ref):
+    source_clean = (source_ref or '').strip()
+    match_std = re.match(r'^(.+_\d{2})_(\d+)$', source_clean)
+    if match_std:
+        base = match_std.group(1)
+    else:
+        match_generic = re.match(r'^(.+)_(\d+)$', source_clean)
+        if match_generic and Proposal.objects.filter(reference_code=match_generic.group(1)).exists():
+            base = match_generic.group(1)
+        else:
+            base = source_clean
+
+    seq = 2
+    while True:
+        suffix = f'_{seq}'
+        candidate = f'{base[:50 - len(suffix)]}{suffix}'
+        if not Proposal.objects.filter(reference_code=candidate).exists():
+            return candidate
+        seq += 1
 
 
 def _sync_proposal_items(proposal, request_post):
@@ -146,7 +211,8 @@ def proposal_list(request):
             Q(reference_code__icontains=query)
             | Q(title__icontains=query)
             | Q(client__name__icontains=query)
-        )
+            | Q(recipients__name__icontains=query)
+        ).distinct()
     if status:
         proposals = proposals.filter(status=status)
     if user_id and user_id.isdigit():
@@ -176,7 +242,6 @@ def proposal_logs(request):
             Q(proposal_reference__icontains=query)
             | Q(proposal_title__icontains=query)
             | Q(client_name__icontains=query)
-            | Q(user_label__icontains=query)
         )
     if action:
         logs = logs.filter(action=action)
@@ -197,8 +262,63 @@ def proposal_logs(request):
     )
 
 
+def _extract_recipients_from_post(request_post, include_empty=False):
+    prefixes = request_post.getlist('recipient_prefix[]')
+    names = request_post.getlist('recipient_name[]')
+    phones = request_post.getlist('recipient_phone[]')
+    emails = request_post.getlist('recipient_email[]')
+    total = max(len(prefixes), len(names), len(phones), len(emails), 0)
+    rows = []
+    for idx in range(total):
+        prefix = (prefixes[idx] if idx < len(prefixes) else 'At.').strip()
+        name = (names[idx] if idx < len(names) else '').strip()
+        phone = (phones[idx] if idx < len(phones) else '').strip()
+        email = (emails[idx] if idx < len(emails) else '').strip()
+        if not name and not include_empty:
+            continue
+        rows.append({
+            'prefix': prefix,
+            'name': name,
+            'phone': phone,
+            'email': email,
+        })
+    return rows
+
+
+def _sync_proposal_recipients(proposal, request_post):
+    if 'recipient_name[]' in request_post:
+        rows = _extract_recipients_from_post(request_post)
+        proposal.recipients.all().delete()
+        for seq, row in enumerate(rows, start=1):
+            ProposalRecipient.objects.create(
+                proposal=proposal,
+                order=seq,
+                prefix=row['prefix'],
+                name=row['name'],
+                phone=row['phone'],
+                email=row['email'],
+            )
+    else:
+        proposal.recipients.all().delete()
+        if proposal.client_id and (proposal.client.name or '').strip():
+            ProposalRecipient.objects.create(
+                proposal=proposal,
+                order=1,
+                prefix='At.',
+                name=proposal.client.name,
+                phone=proposal.client.phone or '',
+                email=proposal.client.email or '',
+            )
+
+
 def _resolve_or_create_client(form, request_post):
-    name = (form.cleaned_data.get('client_name') or '').strip()
+    post_recipients = _extract_recipients_from_post(request_post)
+    first_recipient = post_recipients[0] if post_recipients else None
+    name = (
+        first_recipient['name']
+        if first_recipient
+        else (form.cleaned_data.get('client_name') or '').strip()
+    )
     if not name:
         legacy_id = request_post.get('client')
         if legacy_id and str(legacy_id).isdigit():
@@ -221,12 +341,22 @@ def _resolve_or_create_client(form, request_post):
         client.city = city
     if state or not client.pk:
         client.state = state
+    if first_recipient:
+        if first_recipient['phone'] and (not client.pk or not client.phone):
+            client.phone = first_recipient['phone']
+        if first_recipient['email'] and (not client.pk or not client.email):
+            client.email = first_recipient['email']
     client.save()
     return client
 
 
+def _default_recipient_rows():
+    return [{'prefix': 'At.', 'name': '', 'phone': '', 'email': ''}]
+
+
 def proposal_create(request):
     company = CompanySettings.get_solo()
+    recipients_ctx = _default_recipient_rows()
 
     if request.method == 'POST':
         form = ProposalForm(request.POST)
@@ -238,13 +368,17 @@ def proposal_create(request):
                     proposal.created_by = request.user
                     proposal.updated_by = request.user
                 proposal.save()
+                _sync_proposal_recipients(proposal, request.POST)
                 _sync_proposal_items(proposal, request.POST)
                 _record_proposal_log(request, 'created', proposal=proposal)
             messages.success(request, f'Proposta "{proposal.reference_code}" salva com sucesso.')
             return redirect('proposals:preview', pk=proposal.pk)
+        posted_rows = _extract_recipients_from_post(request.POST, include_empty=True)
+        if posted_rows:
+            recipients_ctx = posted_rows
     else:
         initial = {
-            'reference_code': _next_reference_code(),
+            'reference_code': _next_reference_code(request.user),
             'city': company.default_city,
             'issue_date': timezone.localdate(),
             'title': '',
@@ -266,6 +400,12 @@ def proposal_create(request):
                     'client_city': c_obj.city,
                     'client_state': c_obj.state,
                 })
+                recipients_ctx = [{
+                    'prefix': 'At.',
+                    'name': c_obj.name,
+                    'phone': c_obj.phone or '',
+                    'email': c_obj.email or '',
+                }]
         form = ProposalForm(initial=initial)
 
     return render(
@@ -275,6 +415,7 @@ def proposal_create(request):
             'form': form,
             'is_edit': False,
             'items': [],
+            'recipients': recipients_ctx,
             'norm_presets': NormPreset.objects.all(),
             'intro_modalities': INTRO_MODALITY_CHOICES,
             'composition_presets': COMPOSITION_PRESETS,
@@ -284,22 +425,74 @@ def proposal_create(request):
 
 
 def proposal_edit(request, pk):
-    proposal = get_object_or_404(Proposal.objects.select_related('client'), pk=pk)
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('recipients'),
+        pk=pk,
+    )
+    if proposal.is_service_order or proposal.status == 'approved':
+        messages.info(
+            request,
+            f'A proposta "{proposal.reference_code}" já foi aprovada e não pode ser editada. Você pode visualizá-la ou duplicá-la.',
+        )
+        return redirect('proposals:service_order_preview', pk=proposal.pk)
     if request.method == 'POST':
         form = ProposalForm(request.POST, instance=proposal)
         if form.is_valid():
+            is_approving = request.POST.get('approve_proposal') == '1'
             with transaction.atomic():
                 proposal = form.save(commit=False)
                 proposal.client = _resolve_or_create_client(form, request.POST)
                 if request.user.is_authenticated:
                     proposal.updated_by = request.user
+                if is_approving:
+                    proposal.status = 'approved'
+                    proposal.is_service_order = True
+                    if not proposal.acceptance_date:
+                        proposal.acceptance_date = timezone.localdate()
                 proposal.save()
+                _sync_proposal_recipients(proposal, request.POST)
                 _sync_proposal_items(proposal, request.POST)
-                _record_proposal_log(request, 'updated', proposal=proposal)
+                if is_approving:
+                    _record_proposal_log(
+                        request,
+                        'approved',
+                        proposal=proposal,
+                        details='Proposta aprovada e convertida em Ordem de Serviço',
+                    )
+                else:
+                    _record_proposal_log(request, 'updated', proposal=proposal)
+            if is_approving:
+                messages.success(
+                    request,
+                    f'Proposta "{proposal.reference_code}" aprovada e convertida em Ordem de Serviço.',
+                )
+                return redirect('proposals:service_order_preview', pk=proposal.pk)
             messages.success(request, f'Proposta "{proposal.reference_code}" atualizada.')
             return redirect('proposals:preview', pk=proposal.pk)
+        posted_rows = _extract_recipients_from_post(request.POST, include_empty=True)
+        recipients_ctx = posted_rows if posted_rows else _default_recipient_rows()
     else:
         form = ProposalForm(instance=proposal)
+        existing_recipients = list(proposal.recipients.all())
+        if existing_recipients:
+            recipients_ctx = [
+                {
+                    'prefix': r.prefix,
+                    'name': r.name,
+                    'phone': r.phone,
+                    'email': r.email,
+                }
+                for r in existing_recipients
+            ]
+        elif proposal.client_id:
+            recipients_ctx = [{
+                'prefix': 'At.',
+                'name': proposal.client.name,
+                'phone': proposal.client.phone or '',
+                'email': proposal.client.email or '',
+            }]
+        else:
+            recipients_ctx = _default_recipient_rows()
 
     return render(
         request,
@@ -309,6 +502,7 @@ def proposal_edit(request, pk):
             'proposal': proposal,
             'is_edit': True,
             'items': proposal.items.all(),
+            'recipients': recipients_ctx,
             'norm_presets': NormPreset.objects.all(),
             'intro_modalities': INTRO_MODALITY_CHOICES,
             'composition_presets': COMPOSITION_PRESETS,
@@ -336,18 +530,28 @@ def proposal_import_spreadsheet(request):
 
 @require_POST
 def proposal_duplicate(request, pk):
-    original = get_object_or_404(Proposal.objects.select_related('client'), pk=pk)
+    original = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
+        pk=pk,
+    )
     source_ref = original.reference_code
     with transaction.atomic():
         items_copy = list(original.items.all())
+        recipients_copy = list(original.recipients.all())
         original.pk = None
-        original.reference_code = _next_reference_code()
+        original.reference_code = _next_duplicate_reference_code(source_ref)
         original.status = 'draft'
+        original.is_service_order = False
+        original.acceptance_date = None
         original.issue_date = timezone.localdate()
         if request.user.is_authenticated:
             original.created_by = request.user
             original.updated_by = request.user
         original.save()
+        for recipient in recipients_copy:
+            recipient.pk = None
+            recipient.proposal = original
+            recipient.save()
         for item in items_copy:
             item.pk = None
             item.proposal = original
@@ -390,7 +594,7 @@ def proposal_delete(request, pk):
 
 def proposal_preview(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items'),
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
         pk=pk,
     )
     company = CompanySettings.get_solo()
@@ -413,6 +617,8 @@ def proposal_preview(request, pk):
         {
             'proposal': proposal,
             'company': company,
+            'header_lines': get_proposal_header_lines(proposal),
+            'recipient_lines': get_proposal_recipient_lines(proposal),
             'rendered_intro': render_proposal_text(proposal.intro_text, proposal, company),
             'rendered_norms': [
                 line.lstrip('-• ').strip()
@@ -444,7 +650,7 @@ def proposal_preview(request, pk):
 
 def proposal_pdf(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
     )
     company = CompanySettings.get_solo()
     pdf_bytes = generate_proposal_pdf(proposal, company)
@@ -455,7 +661,7 @@ def proposal_pdf(request, pk):
 
 def proposal_docx(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
     )
     company = CompanySettings.get_solo()
     docx_bytes = generate_proposal_docx(proposal, company)
@@ -464,4 +670,95 @@ def proposal_docx(request, pk):
         content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )
     response['Content-Disposition'] = f'attachment; filename="proposta_{proposal.reference_code}.docx"'
+    return response
+
+
+@require_POST
+def proposal_approve(request, pk):
+    proposal = get_object_or_404(Proposal.objects.select_related('client'), pk=pk)
+    with transaction.atomic():
+        proposal.status = 'approved'
+        proposal.is_service_order = True
+        if not proposal.acceptance_date:
+            proposal.acceptance_date = timezone.localdate()
+        if request.user.is_authenticated:
+            proposal.updated_by = request.user
+        proposal.save()
+        _record_proposal_log(
+            request,
+            'approved',
+            proposal=proposal,
+            details='Proposta aprovada e convertida em Ordem de Serviço',
+        )
+    messages.success(
+        request,
+        f'Proposta "{proposal.reference_code}" aprovada e convertida em Ordem de Serviço.',
+    )
+    return redirect('proposals:service_order_preview', pk=proposal.pk)
+
+
+def service_order_preview(request, pk):
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
+        pk=pk,
+    )
+    company = CompanySettings.get_solo()
+    items = [
+        {
+            'order': item.order,
+            'width': format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+            'height': format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+            'quantity': item.quantity,
+            'area_m2': format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+            'description': item.description,
+        }
+        for item in proposal.items.all()
+    ]
+    return render(
+        request,
+        'proposals/service_order_preview.html',
+        {
+            'proposal': proposal,
+            'company': company,
+            'header_lines': get_proposal_header_lines(proposal),
+            'rendered_intro': render_proposal_text(proposal.intro_text, proposal, company),
+            'rendered_norms': [
+                line.lstrip('-• ').strip()
+                for line in render_proposal_text(proposal.regulatory_norms, proposal, company).splitlines()
+                if line.strip()
+            ],
+            'rendered_composition': [
+                line for line in render_proposal_text(proposal.technical_composition, proposal, company).splitlines() if line.strip()
+            ],
+            'formatted_date': format_date_ptbr(proposal.issue_date),
+            'acceptance_date_display': format_acceptance_date_br(proposal),
+            'material_deadline_display': format_material_deadline_text(proposal),
+            'installation_deadline_display': format_installation_deadline_text(proposal),
+            'items': items,
+        },
+    )
+
+
+def service_order_pdf(request, pk):
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+    )
+    company = CompanySettings.get_solo()
+    pdf_bytes = generate_service_order_pdf(proposal, company)
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="ordem_servico_{proposal.reference_code}.pdf"'
+    return response
+
+
+def service_order_docx(request, pk):
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+    )
+    company = CompanySettings.get_solo()
+    docx_bytes = generate_service_order_docx(proposal, company)
+    response = HttpResponse(
+        docx_bytes,
+        content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    )
+    response['Content-Disposition'] = f'attachment; filename="ordem_servico_{proposal.reference_code}.docx"'
     return response

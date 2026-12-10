@@ -1,9 +1,14 @@
 from django.contrib import admin
-from .models import NormPreset, Proposal, ProposalItem, ProposalLog
+from .models import NormPreset, Proposal, ProposalItem, ProposalLog, ProposalRecipient
 
 
 class ProposalItemInline(admin.TabularInline):
     model = ProposalItem
+    extra = 1
+
+
+class ProposalRecipientInline(admin.TabularInline):
+    model = ProposalRecipient
     extra = 1
 
 
@@ -12,7 +17,7 @@ class ProposalAdmin(admin.ModelAdmin):
     list_display = ('reference_code', 'client', 'title', 'status', 'created_by', 'issue_date')
     list_filter = ('status', 'issue_date', 'created_by')
     search_fields = ('reference_code', 'client__name', 'title')
-    inlines = [ProposalItemInline]
+    inlines = [ProposalRecipientInline, ProposalItemInline]
 
 
 @admin.register(NormPreset)

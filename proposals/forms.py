@@ -53,10 +53,10 @@ class ProposalForm(forms.ModelForm):
         }),
     )
     client_building = forms.CharField(
-        label='Empreendimento / Complemento',
+        label='Obra',
         max_length=200,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Obra, edifício ou referência'}),
+        widget=forms.TextInput(attrs={'placeholder': 'Obra, edifício ou referência (opcional)'}),
     )
     client_address = forms.CharField(
         label='Endereço',
@@ -87,6 +87,8 @@ class ProposalForm(forms.ModelForm):
         model = Proposal
         fields = [
             'reference_code',
+            'responsible_company_name',
+            'responsible_company_cnpj',
             'title',
             'city',
             'issue_date',
@@ -101,12 +103,16 @@ class ProposalForm(forms.ModelForm):
             'material_deadline_days',
             'installation_deadline_days',
             'validity_days',
+            'acceptance_date',
             'table_title',
             'has_dimensions_columns',
         ]
         widgets = {
+            'responsible_company_name': forms.TextInput(attrs={'placeholder': 'Nome da empresa responsável (opcional)'}),
+            'responsible_company_cnpj': forms.TextInput(attrs={'placeholder': '00.000.000/0001-00 (opcional)'}),
             'title': forms.TextInput(attrs={'placeholder': 'Ex: Esquadrias'}),
             'issue_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+            'acceptance_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
             'intro_text': forms.Textarea(attrs={'rows': 3}),
             'regulatory_norms': forms.Textarea(attrs={'rows': 4}),
             'technical_composition': forms.Textarea(attrs={'rows': 4}),
@@ -119,7 +125,11 @@ class ProposalForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        for field in self.fields.values():
+            field.widget.attrs.setdefault('autocomplete', 'off')
         self.fields['issue_date'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
+        self.fields['acceptance_date'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
+        self.fields['acceptance_date'].required = False
         self.fields['installments_count'].required = False
         for pct_field in ('entry_percent', 'cash_discount_percent'):
             val = self.initial.get(pct_field)
@@ -165,6 +175,11 @@ class ProposalForm(forms.ModelForm):
     def clean(self):
         cleaned = super().clean()
         name = (cleaned.get('client_name') or '').strip()
+        if not name and hasattr(self, 'data') and hasattr(self.data, 'getlist'):
+            recipient_names = [n.strip() for n in self.data.getlist('recipient_name[]') if n.strip()]
+            if recipient_names:
+                name = recipient_names[0]
+                cleaned['client_name'] = name
         legacy_client = self.data.get('client') if hasattr(self, 'data') and self.data else None
         if not name and not legacy_client:
             self.add_error('client_name', 'Informe o nome do cliente.')

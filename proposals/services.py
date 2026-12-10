@@ -303,14 +303,14 @@ def format_entry_payment_plain(proposal):
 
     pct = format_decimal_ptbr(pct_val, 0)
     entry = format_brl(proposal.entry_value)
+    rem = format_brl(proposal.remaining_value)
     if installments > 1:
-        rem = format_brl(proposal.remaining_value)
         inst = format_brl(proposal.installment_value)
         return (
             f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} '
             f'e restante ({rem}) dividido em {installments}x de {inst}.'
         )
-    return f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} e restante na entrega.'
+    return f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
 
 
 def format_entry_payment_html(proposal):
@@ -323,14 +323,14 @@ def format_entry_payment_html(proposal):
 
     pct = f'<b>{format_decimal_ptbr(pct_val, 0)}%</b>'
     entry = f'<b>{format_brl(proposal.entry_value)}</b>'
+    rem = f'<b>{format_brl(proposal.remaining_value)}</b>'
     if installments > 1:
-        rem = f'<b>{format_brl(proposal.remaining_value)}</b>'
         inst = f'<b>{format_brl(proposal.installment_value)}</b>'
         return (
             f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} '
             f'e restante ({rem}) dividido em <b>{installments}x</b> de {inst}.'
         )
-    return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante na entrega.'
+    return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
 
 
 def build_variable_context(proposal, company):
@@ -367,6 +367,71 @@ def render_proposal_text(text, proposal, company):
 
 def _split_lines(text):
     return [line.rstrip() for line in (text or '').splitlines() if line.strip()]
+
+
+def format_recipient_line(prefix, name, phone='', email=''):
+    """Formats a proposal recipient line with optional prefix, phone, and email."""
+    prefix_clean = (prefix or '').strip()
+    name_clean = (name or '').strip()
+    lead = f'{prefix_clean} {name_clean}'.strip() if prefix_clean else name_clean
+    contacts = []
+    phone_clean = (phone or '').strip()
+    email_clean = (email or '').strip()
+    if phone_clean:
+        contacts.append(f'TEL.: {phone_clean}')
+    if email_clean:
+        contacts.append(f'E-MAIL: {email_clean}')
+    if contacts:
+        return f'{lead} - {" | ".join(contacts)}'
+    return lead
+
+
+def get_proposal_recipient_lines(proposal):
+    """Returns formatted recipient lines for a proposal, falling back to legacy client."""
+    recipients = list(proposal.recipients.all())
+    lines = [
+        format_recipient_line(r.prefix, r.name, r.phone, r.email)
+        for r in recipients
+        if (r.name or '').strip()
+    ]
+    if lines:
+        return lines
+    if proposal.client_id and (proposal.client.name or '').strip():
+        return [format_recipient_line('AT.', proposal.client.name)]
+    return []
+
+
+def get_proposal_header_lines(proposal):
+    """Returns ordered header lines: optional company, optional work/obra, recipients, address, city/state."""
+    lines = []
+    comp_name = (getattr(proposal, 'responsible_company_name', '') or '').strip()
+    comp_cnpj = (getattr(proposal, 'responsible_company_cnpj', '') or '').strip()
+    if comp_name and comp_cnpj:
+        lines.append(f'{comp_name} - CNPJ: {comp_cnpj}')
+    elif comp_name:
+        lines.append(comp_name)
+    elif comp_cnpj:
+        lines.append(f'CNPJ: {comp_cnpj}')
+
+    client = proposal.client if proposal.client_id else None
+    if client:
+        obra = (client.building_or_reference or '').strip()
+        if obra:
+            if obra.lower().startswith('obra:'):
+                lines.append(obra)
+            else:
+                lines.append(f'OBRA: {obra}')
+
+    lines.extend(get_proposal_recipient_lines(proposal))
+
+    if client:
+        address = (client.address or '').strip()
+        if address:
+            lines.append(f'END.: {address}')
+        city_state = (client.full_city_state or '').strip()
+        if city_state:
+            lines.append(city_state)
+    return lines
 
 
 def _load_logo_png_bytes(company):
@@ -434,7 +499,7 @@ def _generate_pure_pdf_bytes(proposal, company):
             pages.append('\n'.join(current_ops))
         current_ops = []
         y = 800
-        draw_line(f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}', bold=True, size=12)
+        draw_line(f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}', bold=True, size=12.5)
         y -= 6
 
     def ensure_space(needed=18):
@@ -457,16 +522,9 @@ def _generate_pure_pdf_bytes(proposal, company):
 
     new_page()
 
-    client = proposal.client
     draw_line(f'Empresa: {company.company_name}', bold=True, size=11)
-    draw_line('AT.', bold=True, size=10)
-    draw_line(client.name.upper(), bold=True, size=10)
-    if client.building_or_reference:
-        draw_line(client.building_or_reference.upper(), bold=True, size=10)
-    if client.address:
-        draw_line(f'END.: {client.address.upper()}', bold=True, size=10)
-    if client.full_city_state:
-        draw_line(client.full_city_state.upper(), bold=True, size=10)
+    for line in get_proposal_header_lines(proposal):
+        draw_line(line.upper(), bold=True, size=10)
     y -= 6
     draw_line(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', size=10)
     y -= 6
@@ -528,8 +586,8 @@ def _generate_pure_pdf_bytes(proposal, company):
     draw_line(f'TOTAL: {format_brl(proposal.total_value)}', bold=True, size=11)
     y -= 20
     ensure_space(30)
-    draw_line('_______________________________          _______________________________', size=10)
-    draw_line(f'            CLIENTE                                  {company.signature_label}', bold=True, size=10)
+    draw_line('_______________________________                    _______________________________', size=10)
+    draw_line(f'            CLIENTE                                            {company.signature_label}', bold=True, size=10)
 
     if current_ops:
         pages.append('\n'.join(current_ops))
@@ -621,9 +679,9 @@ def generate_proposal_pdf(proposal, company):
             page_w, page_h = A4
             y_pos = page_h - 11.5 * mm
             self.saveState()
-            self.setFont('Helvetica-Bold', 10.5)
+            self.setFont('Helvetica-Bold', 11)
             self.drawString(10 * mm, y_pos, ref_header_text)
-            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 10.5)
+            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 11)
             self.setLineWidth(0.7)
             self.line(10 * mm, y_pos - 1.5, 10 * mm + text_w, y_pos - 1.5)
 
@@ -724,14 +782,7 @@ def generate_proposal_pdf(proposal, company):
     story = []
     scope_story = []
 
-    client = proposal.client
-    client_lines = ['<b>AT.</b>', f'<b>{xml_escape(client.name.upper())}</b>']
-    if client.building_or_reference:
-        client_lines.append(f'<b>{xml_escape(client.building_or_reference.upper())}</b>')
-    if client.address:
-        client_lines.append(f'<b>END.: {xml_escape(client.address.upper())}</b>')
-    if client.full_city_state:
-        client_lines.append(f'<b>{xml_escape(client.full_city_state.upper())}</b>')
+    client_lines = [f'<b>{xml_escape(line.upper())}</b>' for line in get_proposal_header_lines(proposal)]
     client_block = Paragraph('<br/>'.join(client_lines), normal)
 
     logo_cell = Paragraph(f'<b>{xml_escape(company.company_name)}</b>', ref_style)
@@ -867,10 +918,18 @@ def generate_proposal_pdf(proposal, company):
 
     sig_table = Table(
         [
-            [Paragraph('_______________________________', center_bold_style), Paragraph('_______________________________', center_bold_style)],
-            [Paragraph('<b>CLIENTE</b>', center_bold_style), Paragraph(f'<b>{xml_escape(company.signature_label)}</b>', center_bold_style)],
+            [
+                Paragraph('____________________________', center_bold_style),
+                '',
+                Paragraph('____________________________', center_bold_style),
+            ],
+            [
+                Paragraph('<b>CLIENTE</b>', center_bold_style),
+                '',
+                Paragraph(f'<b>{xml_escape(company.signature_label)}</b>', center_bold_style),
+            ],
         ],
-        colWidths=[95 * mm, 95 * mm],
+        colWidths=[70 * mm, 50 * mm, 70 * mm],
     )
     sig_table.setStyle(TableStyle([
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
@@ -887,15 +946,8 @@ def _generate_pure_docx_bytes(proposal, company):
     paragraphs = [
         (f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}', True),
         (f'Empresa: {company.company_name}', True),
-        ('AT.', True),
-        (proposal.client.name.upper(), True),
+        *[(line.upper(), True) for line in get_proposal_header_lines(proposal)],
     ]
-    if proposal.client.building_or_reference:
-        paragraphs.append((proposal.client.building_or_reference.upper(), True))
-    if proposal.client.address:
-        paragraphs.append((f'END.: {proposal.client.address.upper()}', True))
-    if proposal.client.full_city_state:
-        paragraphs.append((proposal.client.full_city_state.upper(), True))
 
     paragraphs.extend([
         (f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', False),
@@ -917,7 +969,7 @@ def _generate_pure_docx_bytes(proposal, company):
         ('CONDIÇÃO DE PAGAMENTO', True),
         (f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True),
         ('2. FORMA DE PAGAMENTO:', False),
-        (f'2.1 Entrada de {format_decimal_ptbr(proposal.entry_percent, 0)}% no ato do aceite no valor de {format_brl(proposal.entry_value)} e restante na entrega.', False),
+        (format_entry_payment_plain(proposal), False),
         (f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', False),
         (f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}', False),
         (f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}', False),
@@ -979,8 +1031,8 @@ def _generate_pure_docx_bytes(proposal, company):
     )
 
     sig_xml = (
-        f'<w:p><w:r><w:t xml:space="preserve">_________________________          _________________________</w:t></w:r></w:p>'
-        f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">CLIENTE                                    {xml_escape(company.signature_label)}</w:t></w:r></w:p>'
+        f'<w:p><w:r><w:t xml:space="preserve">_________________________                    _________________________</w:t></w:r></w:p>'
+        f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">CLIENTE                                              {xml_escape(company.signature_label)}</w:t></w:r></w:p>'
     )
 
     document_xml = (
@@ -1062,7 +1114,7 @@ def generate_proposal_docx(proposal, company):
         r_ref = hp_l.add_run(f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}')
         r_ref.bold = True
         r_ref.underline = True
-        r_ref.font.size = Pt(11)
+        r_ref.font.size = Pt(11.5)
 
         hp_r = hdr_right.paragraphs[0]
         hp_r.alignment = WD_ALIGN_PARAGRAPH.RIGHT
@@ -1089,17 +1141,10 @@ def generate_proposal_docx(proposal, company):
     else:
         left_cell.paragraphs[0].add_run(company.company_name).bold = True
 
-    client = proposal.client
     rp = right_cell.paragraphs[0]
-    for line in [
-        'AT.',
-        client.name.upper(),
-        client.building_or_reference.upper() if client.building_or_reference else '',
-        f'END.: {client.address.upper()}' if client.address else '',
-        client.full_city_state.upper() if client.full_city_state else '',
-    ]:
+    for line in get_proposal_header_lines(proposal):
         if line:
-            run = rp.add_run(line + '\n')
+            run = rp.add_run(line.upper() + '\n')
             run.bold = True
 
     doc.add_paragraph(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.')
@@ -1237,13 +1282,647 @@ def generate_proposal_docx(proposal, company):
     total_cells[cols - 1].paragraphs[0].add_run(format_brl(proposal.total_value)).bold = True
 
     doc.add_paragraph('')
-    sig_tbl = doc.add_table(rows=1, cols=2)
+    sig_tbl = doc.add_table(rows=1, cols=3)
     sig_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
-    for idx, label in enumerate(['CLIENTE', company.signature_label]):
-        sp = sig_tbl.rows[0].cells[idx].paragraphs[0]
+    sig_widths = [Mm(70), Mm(50), Mm(70)]
+    for idx, width in enumerate(sig_widths):
+        sig_tbl.rows[0].cells[idx].width = width
+    for cell_idx, label in [(0, 'CLIENTE'), (2, company.signature_label)]:
+        sp = sig_tbl.rows[0].cells[cell_idx].paragraphs[0]
         sp.alignment = WD_ALIGN_PARAGRAPH.CENTER
         sp.add_run('__________________________\n')
         sp.add_run(label).bold = True
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def format_acceptance_date_br(proposal):
+    date_obj = getattr(proposal, 'acceptance_date', None) or getattr(proposal, 'issue_date', None)
+    return date_obj.strftime('%d/%m/%Y') if date_obj else '-'
+
+
+def _generate_pure_service_order_pdf_bytes(proposal, company):
+    """Zero-dependency fallback PDF generator for Service Orders (continuous flow)."""
+    pages = []
+    current_ops = []
+    y = 800
+
+    def new_page():
+        nonlocal current_ops, y
+        if current_ops:
+            pages.append('\n'.join(current_ops))
+        current_ops = []
+        y = 800
+        draw_line(f'Ref.: Ordem de Serviço nº {proposal.reference_code}', bold=True, size=12.5)
+        y -= 6
+
+    def ensure_space(needed=18):
+        if y - needed < 50:
+            new_page()
+
+    def draw_line(text, bold=False, size=10, x=48, step=14):
+        nonlocal y
+        ensure_space(step)
+        font = '/F2' if bold else '/F1'
+        current_ops.append(f'BT {font} {size} Tf 1 0 0 1 {x} {y} Tm ({_pdf_escape(text)}) Tj ET')
+        y -= step
+
+    def draw_wrapped(text, bold=False, size=10, x=48, max_chars=92):
+        for line in _wrap_text(text, max_chars=max_chars):
+            if not line:
+                draw_line('', size=size, step=8)
+            else:
+                draw_line(line, bold=bold, size=size, x=x, step=14)
+
+    new_page()
+    draw_line(f'Empresa: {company.company_name}', bold=True, size=11)
+    for line in get_proposal_header_lines(proposal):
+        draw_line(line.upper(), bold=True, size=10)
+    y -= 6
+    draw_line(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', size=10)
+    y -= 6
+    draw_line(proposal.title.upper(), bold=True, size=11)
+    y -= 4
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        draw_wrapped(intro)
+        y -= 4
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        draw_line('NORMAS REGULAMENTADORAS EXIGIDAS:', bold=True, size=10)
+        draw_wrapped(norms)
+        y -= 4
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        draw_line('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', bold=True, size=10)
+        draw_wrapped(comp)
+        y -= 4
+
+    draw_line(f'DATA DO ACEITE: {format_acceptance_date_br(proposal)}', bold=True, size=10)
+    draw_line(f'PRAZO DE RECEBIMENTO DO MATERIAL: {format_material_deadline_text(proposal)}', size=10)
+    draw_line(f'PRAZO DE INSTALAÇÃO: {format_installation_deadline_text(proposal)}', size=10)
+    y -= 6
+
+    draw_line(proposal.table_title.upper(), bold=True, size=11)
+    for item in proposal.items.all():
+        if proposal.has_dimensions_columns:
+            dims = (
+                f'Larg: {format_decimal_ptbr(item.width, 3)} | '
+                f'Alt: {format_decimal_ptbr(item.height, 3)} | '
+                f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
+            )
+            draw_line(f'Item {item.order} ({dims})', bold=True, size=9)
+        else:
+            draw_line(f'Item {item.order} (Qtd: {item.quantity})', bold=True, size=9)
+        draw_wrapped(item.description, size=9, x=60, max_chars=86)
+        y -= 2
+
+    if current_ops:
+        pages.append('\n'.join(current_ops))
+
+    objects = ['1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj']
+    page_ids = []
+    next_id = 5
+    page_objs = []
+    for content in pages:
+        content_bytes = content.encode('latin-1', 'replace')
+        page_id = next_id
+        content_id = next_id + 1
+        next_id += 2
+        page_ids.append(f'{page_id} 0 R')
+        page_objs.append(
+            f'{page_id} 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] '
+            f'/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {content_id} 0 R >> endobj'
+        )
+        page_objs.append(
+            f'{content_id} 0 obj << /Length {len(content_bytes)} >> stream\n{content}\nendstream endobj'
+        )
+
+    objects.append(f'2 0 obj << /Type /Pages /Kids [{" ".join(page_ids)}] /Count {len(page_ids)} >> endobj')
+    objects.append('3 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >> endobj')
+    objects.append('4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >> endobj')
+    objects.extend(page_objs)
+
+    buf = io.BytesIO()
+    buf.write(b'%PDF-1.4\n')
+    offsets = []
+    for obj in objects:
+        offsets.append(buf.tell())
+        buf.write(obj.encode('latin-1', 'replace') + b'\n')
+    xref_pos = buf.tell()
+    buf.write(f'xref\n0 {len(objects) + 1}\n'.encode('ascii'))
+    buf.write(b'0000000000 65535 f \n')
+    for off in offsets:
+        buf.write(f'{off:010d} 00000 n \n'.encode('ascii'))
+    buf.write(
+        f'trailer << /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF'.encode('ascii')
+    )
+    return buf.getvalue()
+
+
+def generate_service_order_pdf(proposal, company):
+    """Generates a continuous A4 Service Order PDF (no prices, no payment, no signature)."""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.pdfgen import canvas as rl_canvas
+        from reportlab.platypus import (
+            Image as RLImage,
+            Paragraph,
+            SimpleDocTemplate,
+            Spacer,
+            Table,
+            TableStyle,
+        )
+    except ImportError:
+        return _generate_pure_service_order_pdf_bytes(proposal, company)
+
+    ref_header_text = f'Ref.: Ordem de Serviço nº {proposal.reference_code}'
+
+    class _OSNumberedCanvas(rl_canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._saved_page_states = []
+
+        def showPage(self):
+            self._saved_page_states.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            num_pages = len(self._saved_page_states)
+            for state in self._saved_page_states:
+                self.__dict__.update(state)
+                self._draw_page_header(num_pages)
+                super().showPage()
+            super().save()
+
+        def _draw_page_header(self, page_count):
+            page_w, page_h = A4
+            y_pos = page_h - 11.5 * mm
+            self.saveState()
+            self.setFont('Helvetica-Bold', 11)
+            self.drawString(10 * mm, y_pos, ref_header_text)
+            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 11)
+            self.setLineWidth(0.7)
+            self.line(10 * mm, y_pos - 1.5, 10 * mm + text_w, y_pos - 1.5)
+
+            page_label = f'{self._pageNumber}-{page_count}'
+            self.setFont('Helvetica-Bold', 9.5)
+            self.drawRightString(page_w - 10 * mm, y_pos, page_label)
+            self.restoreState()
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=10 * mm,
+        rightMargin=10 * mm,
+        topMargin=17 * mm,
+        bottomMargin=11 * mm,
+        title=f'Ordem de Serviço {proposal.reference_code}',
+    )
+
+    styles = getSampleStyleSheet()
+    normal = ParagraphStyle(
+        'PrumoOSNormal',
+        parent=styles['Normal'],
+        fontName='Helvetica',
+        fontSize=9.5,
+        leading=13.0,
+    )
+    intro_style = ParagraphStyle(
+        'PrumoOSIntro',
+        parent=normal,
+        firstLineIndent=12.5 * mm,
+    )
+    norm_bullet_style = ParagraphStyle(
+        'PrumoOSNormBullet',
+        parent=normal,
+        leftIndent=10,
+        bulletIndent=0,
+        spaceAfter=2,
+    )
+    bold_style = ParagraphStyle(
+        'PrumoOSBold',
+        parent=normal,
+        fontName='Helvetica-Bold',
+    )
+    center_banner_style = ParagraphStyle(
+        'PrumoOSCenterBanner',
+        parent=bold_style,
+        alignment=TA_CENTER,
+        fontSize=10.5,
+        textColor=colors.HexColor('#1e3a8a'),
+    )
+    heading_style = ParagraphStyle(
+        'PrumoOSHeading',
+        parent=normal,
+        fontName='Helvetica-Bold',
+        fontSize=10,
+        spaceBefore=7,
+        spaceAfter=3,
+    )
+    ref_style = ParagraphStyle(
+        'PrumoOSRef',
+        parent=normal,
+        fontName='Helvetica-Bold',
+        fontSize=12,
+        spaceAfter=8,
+    )
+    meta_style = ParagraphStyle(
+        'PrumoOSMeta',
+        parent=normal,
+        fontSize=9.2,
+        leading=13.0,
+        spaceBefore=1,
+        spaceAfter=2,
+    )
+
+    def safe_p(txt, style=normal):
+        return Paragraph(xml_escape(txt).replace('\n', '<br/>'), style)
+
+    story = []
+
+    client_lines = [f'<b>{xml_escape(line.upper())}</b>' for line in get_proposal_header_lines(proposal)]
+    client_block = Paragraph('<br/>'.join(client_lines), normal)
+
+    logo_cell = Paragraph(f'<b>{xml_escape(company.company_name)}</b>', ref_style)
+    logo_buf = _load_logo_png_bytes(company)
+    if logo_buf is not None:
+        try:
+            logo_cell = RLImage(logo_buf, width=28 * mm, height=22 * mm, kind='proportional')
+        except Exception:
+            pass
+
+    header_table = Table([[logo_cell, client_block]], colWidths=[34 * mm, 156 * mm])
+    header_table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+    ]))
+    story.append(header_table)
+    story.append(Spacer(1, 6))
+
+    story.append(safe_p(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.'))
+    story.append(Spacer(1, 5))
+    story.append(Paragraph(f'<u><b>{xml_escape(proposal.title.upper())}</b></u>', heading_style))
+    story.append(Spacer(1, 2))
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        story.append(safe_p(intro, intro_style))
+        story.append(Spacer(1, 4))
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        story.append(Paragraph('<u>NORMAS REGULAMENTADORAS EXIGIDAS:</u>', heading_style))
+        for line in _split_lines(norms):
+            clean = line.lstrip('-• ').strip()
+            story.append(Paragraph(xml_escape(clean), norm_bullet_style, bulletText='-'))
+        story.append(Spacer(1, 4))
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        story.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
+        for line in _split_lines(comp):
+            story.append(safe_p(line))
+        story.append(Spacer(1, 5))
+
+    meta_rows = [[
+        Paragraph(
+            f'<b>DATA DO ACEITE:</b> {xml_escape(format_acceptance_date_br(proposal))}<br/>'
+            f'<b>PRAZO DE RECEBIMENTO DO MATERIAL:</b> {xml_escape(format_material_deadline_text(proposal))}<br/>'
+            f'<b>PRAZO DE INSTALAÇÃO:</b> {xml_escape(format_installation_deadline_text(proposal))}',
+            meta_style,
+        )
+    ]]
+    meta_table = Table(meta_rows, colWidths=[190 * mm])
+    meta_table.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+        ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#cbd5e1')),
+        ('TOPPADDING', (0, 0), (-1, -1), 6),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    story.append(meta_table)
+    story.append(Spacer(1, 8))
+
+    items = list(proposal.items.all())
+    if proposal.has_dimensions_columns:
+        rows = [
+            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', '', '', '', ''],
+            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS'],
+        ]
+        for item in items:
+            rows.append([
+                str(item.order),
+                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                str(item.quantity),
+                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                safe_p(item.description),
+                '',
+            ])
+        col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
+        table_style = [
+            ('SPAN', (0, 0), (-1, 0)),
+            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+            ('ALIGN', (0, 2), (4, -1), 'CENTER'),
+        ]
+    else:
+        rows = [
+            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', ''],
+            ['Item', 'Qtd', 'Descrição', 'OBS'],
+        ]
+        for item in items:
+            rows.append([str(item.order), str(item.quantity), safe_p(item.description), ''])
+        col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
+        table_style = [
+            ('SPAN', (0, 0), (-1, 0)),
+            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+            ('ALIGN', (0, 2), (1, -1), 'CENTER'),
+        ]
+
+    items_table = Table(rows, colWidths=col_widths, repeatRows=2)
+    items_table.setStyle(TableStyle([
+        *table_style,
+        ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+        ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+        ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
+        ('LEFTPADDING', (0, 0), (-1, -1), 5),
+        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+    ]))
+    story.append(items_table)
+
+    doc.build(story, canvasmaker=_OSNumberedCanvas)
+    return buf.getvalue()
+
+
+def _generate_pure_service_order_docx_bytes(proposal, company):
+    """Zero-dependency fallback OOXML (.docx) generator for Service Orders."""
+    paragraphs = [
+        (f'Ref.: Ordem de Serviço nº {proposal.reference_code}', True),
+        (f'Empresa: {company.company_name}', True),
+        *[(line.upper(), True) for line in get_proposal_header_lines(proposal)],
+        (f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.', False),
+        (proposal.title.upper(), True),
+    ]
+    for label, raw in [
+        ('', proposal.intro_text),
+        ('NORMAS REGULAMENTADORAS EXIGIDAS:', proposal.regulatory_norms),
+        ('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', proposal.technical_composition),
+    ]:
+        rendered = render_proposal_text(raw, proposal, company)
+        if rendered:
+            if label:
+                paragraphs.append((label, True))
+            for line in _split_lines(rendered):
+                paragraphs.append((line, False))
+
+    paragraphs.extend([
+        (f'DATA DO ACEITE: {format_acceptance_date_br(proposal)}', True),
+        (f'PRAZO DE RECEBIMENTO DO MATERIAL: {format_material_deadline_text(proposal)}', False),
+        (f'PRAZO DE INSTALAÇÃO: {format_installation_deadline_text(proposal)}', False),
+    ])
+
+    p_xml = []
+    for text, is_bold in paragraphs:
+        rpr = '<w:rPr><w:b/></w:rPr>' if is_bold else ''
+        p_xml.append(f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r></w:p>')
+
+    if proposal.has_dimensions_columns:
+        headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
+        rows_data = [
+            [
+                str(i.order),
+                format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
+                format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
+                str(i.quantity),
+                format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                i.description,
+                '',
+            ]
+            for i in proposal.items.all()
+        ]
+    else:
+        headers = ['Item', 'Qtd', 'Descrição', 'OBS']
+        rows_data = [
+            [str(i.order), str(i.quantity), i.description, '']
+            for i in proposal.items.all()
+        ]
+
+    def make_row(cells, bold=False):
+        rpr = '<w:rPr><w:b/></w:rPr>' if bold else ''
+        cells_xml = ''.join(
+            f'<w:tc><w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(c)}</w:t></w:r></w:p></w:tc>'
+            for c in cells
+        )
+        return f'<w:tr>{cells_xml}</w:tr>'
+
+    tbl_xml = (
+        '<w:tbl><w:tblPr><w:tblBorders>'
+        '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
+        '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
+        '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
+        '</w:tblBorders></w:tblPr>'
+        + make_row(headers, bold=True)
+        + ''.join(make_row(r) for r in rows_data)
+        + '</w:tbl>'
+    )
+
+    document_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        f'<w:body>{"".join(p_xml)}{tbl_xml}<w:sectPr/></w:body></w:document>'
+    )
+
+    content_types = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" '
+        'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+        'Target="word/document.xml"/>'
+        '</Relationships>'
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr('[Content_Types].xml', content_types)
+        zf.writestr('_rels/.rels', rels)
+        zf.writestr('word/document.xml', document_xml)
+    return buf.getvalue()
+
+
+def generate_service_order_docx(proposal, company):
+    """Generates an editable Word (.docx) Service Order document (continuous flow, no prices)."""
+    try:
+        from docx import Document
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.shared import Mm, Pt
+    except ImportError:
+        return _generate_pure_service_order_docx_bytes(proposal, company)
+
+    doc = Document()
+    for section in doc.sections:
+        section.page_width = Mm(210)
+        section.page_height = Mm(297)
+        section.top_margin = Mm(10)
+        section.bottom_margin = Mm(10)
+        section.left_margin = Mm(10)
+        section.right_margin = Mm(10)
+        section.header_distance = Mm(6)
+
+        hdr = section.header
+        hdr_tbl = hdr.add_table(rows=1, cols=2, width=Mm(190))
+        hdr_left, hdr_right = hdr_tbl.rows[0].cells
+        hp_l = hdr_left.paragraphs[0]
+        r_ref = hp_l.add_run(f'Ref.: Ordem de Serviço nº {proposal.reference_code}')
+        r_ref.bold = True
+        r_ref.underline = True
+        r_ref.font.size = Pt(11.5)
+
+        hp_r = hdr_right.paragraphs[0]
+        hp_r.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        _add_docx_field(hp_r, 'PAGE')
+        r_dash = hp_r.add_run('-')
+        r_dash.bold = True
+        _add_docx_field(hp_r, 'NUMPAGES')
+
+    normal_style = doc.styles['Normal']
+    normal_style.font.name = 'Calibri'
+    normal_style.font.size = Pt(9.5)
+    normal_style.paragraph_format.space_before = Pt(0)
+    normal_style.paragraph_format.space_after = Pt(2.5)
+    normal_style.paragraph_format.line_spacing = 1.08
+
+    header_tbl = doc.add_table(rows=1, cols=2)
+    left_cell, right_cell = header_tbl.rows[0].cells
+    logo_buf = _load_logo_png_bytes(company)
+    if logo_buf is not None:
+        try:
+            left_cell.paragraphs[0].add_run().add_picture(logo_buf, width=Mm(26))
+        except Exception:
+            left_cell.paragraphs[0].add_run(company.company_name).bold = True
+    else:
+        left_cell.paragraphs[0].add_run(company.company_name).bold = True
+
+    rp = right_cell.paragraphs[0]
+    for line in get_proposal_header_lines(proposal):
+        if line:
+            run = rp.add_run(line.upper() + '\n')
+            run.bold = True
+
+    doc.add_paragraph(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.')
+
+    p_title = doc.add_paragraph()
+    p_title.paragraph_format.space_before = Pt(3)
+    p_title.paragraph_format.space_after = Pt(2)
+    r_title = p_title.add_run(proposal.title.upper())
+    r_title.bold = True
+    r_title.underline = True
+
+    intro = render_proposal_text(proposal.intro_text, proposal, company)
+    if intro:
+        p_intro = doc.add_paragraph(intro)
+        p_intro.paragraph_format.first_line_indent = Mm(12.5)
+
+    norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
+    if norms:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(4)
+        p.paragraph_format.space_after = Pt(2)
+        p.add_run('NORMAS REGULAMENTADORAS EXIGIDAS:').underline = True
+        for line in _split_lines(norms):
+            clean = line.lstrip('-• ').strip()
+            p_norm = doc.add_paragraph(f'-  {clean}')
+            p_norm.paragraph_format.left_indent = Mm(4.5)
+            p_norm.paragraph_format.first_line_indent = Mm(-4.5)
+            p_norm.paragraph_format.space_after = Pt(1.5)
+
+    comp = render_proposal_text(proposal.technical_composition, proposal, company)
+    if comp:
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(4)
+        p.paragraph_format.space_after = Pt(2)
+        p.add_run('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:').underline = True
+        for line in _split_lines(comp):
+            doc.add_paragraph(line)
+
+    meta_tbl = doc.add_table(rows=1, cols=1)
+    meta_tbl.style = 'Table Grid'
+    meta_cell = meta_tbl.rows[0].cells[0]
+    mp = meta_cell.paragraphs[0]
+    mp.paragraph_format.space_before = Pt(2)
+    mp.paragraph_format.space_after = Pt(2)
+    mp.add_run('DATA DO ACEITE: ').bold = True
+    mp.add_run(f'{format_acceptance_date_br(proposal)}\n')
+    mp.add_run('PRAZO DE RECEBIMENTO DO MATERIAL: ').bold = True
+    mp.add_run(f'{format_material_deadline_text(proposal)}\n')
+    mp.add_run('PRAZO DE INSTALAÇÃO: ').bold = True
+    mp.add_run(format_installation_deadline_text(proposal))
+
+    doc.add_paragraph('')
+
+    items = list(proposal.items.all())
+    cols = 7 if proposal.has_dimensions_columns else 4
+    tbl = doc.add_table(rows=2, cols=cols)
+    tbl.style = 'Table Grid'
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+
+    title_cell = tbl.rows[0].cells[0]
+    title_cell.merge(tbl.rows[0].cells[-1])
+    tp = title_cell.paragraphs[0]
+    tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    tp.add_run(proposal.table_title).bold = True
+
+    headers = (
+        ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
+        if proposal.has_dimensions_columns
+        else ['Item', 'Qtd', 'Descrição', 'OBS']
+    )
+    for idx, h in enumerate(headers):
+        cp = tbl.rows[1].cells[idx].paragraphs[0]
+        cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        cp.add_run(h).bold = True
+
+    for item in items:
+        row_cells = tbl.add_row().cells
+        if proposal.has_dimensions_columns:
+            vals = [
+                str(item.order),
+                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                str(item.quantity),
+                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                item.description,
+                '',
+            ]
+        else:
+            vals = [str(item.order), str(item.quantity), item.description, '']
+        for idx, v in enumerate(vals):
+            row_cells[idx].text = v
 
     buf = io.BytesIO()
     doc.save(buf)

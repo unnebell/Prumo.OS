@@ -110,11 +110,15 @@ class Proposal(models.Model):
     client = models.ForeignKey(
         Client, on_delete=models.PROTECT, related_name='proposals', verbose_name='Cliente'
     )
+    responsible_company_name = models.CharField('Empresa Responsável', max_length=200, blank=True)
+    responsible_company_cnpj = models.CharField('CNPJ da Empresa', max_length=30, blank=True)
 
     title = models.CharField('Título da Proposta', max_length=200)
     city = models.CharField('Cidade', max_length=100, default='Ananindeua')
     issue_date = models.DateField('Data de Emissão', default=timezone.localdate)
     status = models.CharField('Status', max_length=20, choices=STATUS_CHOICES, default='draft')
+    is_service_order = models.BooleanField('Ordem de Serviço', default=False)
+    acceptance_date = models.DateField('Data do Aceite', null=True, blank=True)
 
     intro_text = models.TextField('Introdução', blank=True, default=DEFAULT_INTRO_TEXT)
     regulatory_norms = models.TextField('Normas Regulamentadoras', blank=True)
@@ -302,10 +306,28 @@ class ProposalItem(models.Model):
         return f'Item {self.order} - {self.proposal.reference_code}'
 
 
+class ProposalRecipient(models.Model):
+    proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name='recipients')
+    order = models.PositiveIntegerField('Ordem', default=1)
+    prefix = models.CharField('Prefixo', max_length=30, blank=True, default='At.')
+    name = models.CharField('Nome / Destinatário', max_length=200)
+    phone = models.CharField('Telefone', max_length=50, blank=True)
+    email = models.CharField('E-mail', max_length=150, blank=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = 'Destinatário da Proposta'
+        verbose_name_plural = 'Destinatários da Proposta'
+
+    def __str__(self):
+        return f'{self.prefix} {self.name}'.strip()
+
+
 class ProposalLog(models.Model):
     ACTION_CHOICES = [
         ('created', 'Criada'),
         ('updated', 'Atualizada'),
+        ('approved', 'Aprovada (OS)'),
         ('duplicated', 'Duplicada'),
         ('deleted', 'Excluída'),
     ]
