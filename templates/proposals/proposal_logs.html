@@ -16,7 +16,7 @@
 
 <div class="card">
   <form method="get" class="actions-row" style="margin-bottom:14px;">
-    <input type="text" name="q" value="{{ query }}" placeholder="Buscar por referência, cliente ou usuário..." class="input-inline" style="max-width:300px;">
+    <input type="text" name="q" value="{{ query }}" placeholder="Buscar por referência, título ou cliente..." class="input-inline" style="max-width:300px;">
     <select name="action" class="input-inline" style="max-width:170px;">
       <option value="">Todas as ações</option>
       {% for key, label in action_choices %}
@@ -24,7 +24,7 @@
       {% endfor %}
     </select>
     <select name="user" class="input-inline" style="max-width:210px;">
-      <option value="">Todos os usuários</option>
+      <option value="">Todos os usuários (sistema)</option>
       {% for u in users_list %}
         <option value="{{ u.pk }}" {% if selected_user == u.pk|stringformat:"s" %}selected{% endif %}>
           {% if u.profile %}{{ u.profile.code }} - {% endif %}{{ u.username }}
@@ -65,7 +65,7 @@
               </td>
               <td>{{ log.proposal_title|default:"-" }}</td>
               <td>{{ log.client_name|default:"-" }}</td>
-              <td><strong>{{ log.user_label }}</strong></td>
+              <td><span class="user-pill user-pill-sm" title="Usuário do sistema">{{ log.user_label }}</span></td>
               <td>{{ log.details|default:"-" }}</td>
             </tr>
           {% endfor %}

@@ -12,8 +12,12 @@
 <div class="preview-toolbar no-print">
   <div class="actions-row">
     <a href="{% url 'proposals:list' %}" class="btn">← Voltar</a>
-    <a href="{% url 'proposals:edit' proposal.pk %}" class="btn">Editar Proposta</a>
-    <a href="{% url 'core:settings' %}" class="btn">Logo / Empresa</a>
+    {% if not proposal.is_service_order and proposal.status != 'approved' %}
+      <a href="{% url 'proposals:edit' proposal.pk %}" class="btn">Editar Proposta</a>
+    {% endif %}
+    {% if proposal.is_service_order %}
+      <a href="{% url 'proposals:service_order_preview' proposal.pk %}" class="btn btn-success">Ver Ordem de Serviço</a>
+    {% endif %}
     <form method="post" action="{% url 'proposals:duplicate' proposal.pk %}">
       {% csrf_token %}
       <button type="submit" class="btn">Duplicar</button>
@@ -45,17 +49,9 @@
         {% endif %}
       </div>
       <div class="a4-client-box">
-        <div>AT.</div>
-        <div>{{ proposal.client.name }}</div>
-        {% if proposal.client.building_or_reference %}
-          <div>{{ proposal.client.building_or_reference }}</div>
-        {% endif %}
-        {% if proposal.client.address %}
-          <div>END.: {{ proposal.client.address }}</div>
-        {% endif %}
-        {% if proposal.client.full_city_state %}
-          <div>{{ proposal.client.full_city_state }}</div>
-        {% endif %}
+        {% for line in header_lines %}
+          <div>{{ line }}</div>
+        {% endfor %}
       </div>
     </div>
 
@@ -90,7 +86,7 @@
       {% elif installments_count > 1 %}
         2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) dividido em <strong>{{ installments_count }}x</strong> de <strong>{{ formatted_installment }}</strong>.
       {% else %}
-        2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante ({{ remaining_percent_display }}%) na entrega.
+        2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) na entrega.
       {% endif %}
     </div>
     <div class="a4-block a4-payment-sub">

@@ -1,0 +1,121 @@
+{% extends 'base.html' %}
+{% load static %}
+
+{% block title %}Ordem de Serviço {{ proposal.reference_code }} — Prumo.OS{% endblock %}
+{% block topbar_title %}Ordem de Serviço: {{ proposal.reference_code }}{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'css/print.css' %}">
+{% endblock %}
+
+{% block content %}
+<div class="preview-toolbar no-print">
+  <div class="actions-row">
+    <a href="{% url 'proposals:list' %}" class="btn">← Voltar</a>
+    <a href="{% url 'proposals:preview' proposal.pk %}" class="btn">Ver Proposta</a>
+    <form method="post" action="{% url 'proposals:duplicate' proposal.pk %}">
+      {% csrf_token %}
+      <button type="submit" class="btn">Duplicar</button>
+    </form>
+  </div>
+  <div class="actions-row">
+    <button type="button" onclick="window.print()" class="btn btn-primary">Imprimir Direto</button>
+    <a href="{% url 'proposals:service_order_pdf' proposal.pk %}" class="btn btn-primary">Baixar PDF (OS)</a>
+    <a href="{% url 'proposals:service_order_docx' proposal.pk %}" class="btn">Baixar Word (.docx)</a>
+  </div>
+</div>
+
+<div class="a4-workspace">
+  <div id="a4-pages-container"
+       data-ref-code="{{ proposal.reference_code }}"
+       data-header-label="Ref.: Ordem de Serviço nº {{ proposal.reference_code }}"
+       data-flow-mode="continuous"></div>
+
+  <div id="a4-source-content" class="a4-sheet-fallback">
+    <div class="a4-block a4-header">
+      <div class="a4-logo-box">
+        {% if company.logo %}
+          <img src="{{ company.logo.url }}" alt="{{ company.company_name }}">
+        {% else %}
+          <div class="a4-logo-fallback">{{ company.company_name }}</div>
+        {% endif %}
+      </div>
+      <div class="a4-client-box">
+        {% for line in header_lines %}
+          <div>{{ line }}</div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="a4-block a4-date">{{ proposal.city }}, {{ formatted_date }}.</div>
+
+    <div class="a4-block a4-doc-title">{{ proposal.title }}</div>
+
+    {% if rendered_intro %}
+      <div class="a4-block a4-paragraph a4-intro">{{ rendered_intro }}</div>
+    {% endif %}
+
+    {% if rendered_norms %}
+      <div class="a4-block a4-section-underline">NORMAS REGULAMENTADORAS EXIGIDAS:</div>
+      {% for line in rendered_norms %}
+        <div class="a4-block a4-norm-item"><span class="a4-norm-dash">-</span><span class="a4-norm-text">{{ line }}</span></div>
+      {% endfor %}
+    {% endif %}
+
+    {% if rendered_composition %}
+      <div class="a4-block a4-section-underline">COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</div>
+      {% for line in rendered_composition %}
+        <div class="a4-block a4-paragraph">{{ line }}</div>
+      {% endfor %}
+    {% endif %}
+
+    <div class="a4-block a4-os-meta">
+      <div><strong>DATA DO ACEITE:</strong> {{ acceptance_date_display }}</div>
+      <div><strong>PRAZO DE RECEBIMENTO DO MATERIAL:</strong> {{ material_deadline_display }}</div>
+      <div><strong>PRAZO DE INSTALAÇÃO:</strong> {{ installation_deadline_display }}</div>
+    </div>
+
+    <div class="a4-block a4-table-block">
+      <table class="a4-table">
+        <thead>
+          <tr>
+            <th colspan="{% if proposal.has_dimensions_columns %}7{% else %}4{% endif %}" class="a4-table-banner">
+              {{ proposal.table_title }}
+            </th>
+          </tr>
+          <tr>
+            <th style="width:36px;">Item</th>
+            {% if proposal.has_dimensions_columns %}
+              <th style="width:62px;">Largura</th>
+              <th style="width:62px;">Altura</th>
+            {% endif %}
+            <th style="width:38px;">Qtd</th>
+            {% if proposal.has_dimensions_columns %}
+              <th style="width:52px;">m²</th>
+            {% endif %}
+            <th>Descrição</th>
+            <th style="width:98px;">OBS</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+            <tr>
+              <td class="a4-center">{{ item.order }}</td>
+              {% if proposal.has_dimensions_columns %}
+                <td class="a4-center">{{ item.width }}</td>
+                <td class="a4-center">{{ item.height }}</td>
+              {% endif %}
+              <td class="a4-center">{{ item.quantity }}</td>
+              {% if proposal.has_dimensions_columns %}
+                <td class="a4-center">{{ item.area_m2 }}</td>
+              {% endif %}
+              <td>{{ item.description }}</td>
+              <td></td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

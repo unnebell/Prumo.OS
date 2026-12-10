@@ -1,6 +1,11 @@
 <div class="proposal-actions">
   <a href="{% url 'proposals:preview' prop.pk %}" class="action-btn action-btn-primary">Visualizar</a>
-  <a href="{% url 'proposals:edit' prop.pk %}" class="action-btn">Editar</a>
+  {% if prop.is_service_order %}
+    <a href="{% url 'proposals:service_order_preview' prop.pk %}" class="action-btn action-btn-success" title="Ver Ordem de Serviço">OS</a>
+  {% endif %}
+  {% if not prop.is_service_order and prop.status != 'approved' %}
+    <a href="{% url 'proposals:edit' prop.pk %}" class="action-btn">Editar</a>
+  {% endif %}
   {% if show_exports %}
     <div class="action-group" role="group" aria-label="Exportar proposta {{ prop.reference_code }}">
       <a href="{% url 'proposals:pdf' prop.pk %}" class="action-group-item" title="Baixar PDF">PDF</a>

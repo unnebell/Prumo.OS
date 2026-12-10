@@ -19,12 +19,17 @@
   <div class="actions-row">
     {% if is_edit %}
       <a href="{% url 'proposals:preview' proposal.pk %}" class="btn btn-sm">Visualizar A4 / Exportar</a>
+      {% if proposal.is_service_order %}
+        <a href="{% url 'proposals:service_order_preview' proposal.pk %}" class="btn btn-sm btn-success">Ordem de Serviço</a>
+      {% else %}
+        <button type="submit" form="proposal-editor-form" name="approve_proposal" value="1" class="btn btn-sm btn-success">Aprovar Proposta</button>
+      {% endif %}
     {% endif %}
     <a href="{% url 'proposals:list' %}" class="btn btn-sm">Voltar</a>
   </div>
 </div>
 
-<form method="post" class="proposal-editor">
+<form id="proposal-editor-form" method="post" class="proposal-editor" autocomplete="off">
   {% csrf_token %}
   {% if form.errors %}
     <div class="alert alert-error" style="margin-bottom:14px;">Verifique os campos obrigatórios destacados abaixo. {{ form.errors }}</div>
@@ -33,12 +38,23 @@
   <datalist id="clients-datalist">
     {% for c in existing_clients %}
       <option value="{{ c.name }}"
+              data-phone="{{ c.phone }}"
+              data-email="{{ c.email }}"
               data-building="{{ c.building_or_reference }}"
               data-address="{{ c.address }}"
               data-neighborhood="{{ c.neighborhood }}"
               data-city="{{ c.city }}"
               data-state="{{ c.state }}"></option>
     {% endfor %}
+  </datalist>
+
+  <datalist id="recipient-prefix-datalist">
+    <option value="At."></option>
+    <option value="ARQ."></option>
+    <option value="ENG."></option>
+    <option value="SR."></option>
+    <option value="SRA."></option>
+    <option value="A/C"></option>
   </datalist>
 
   <div class="editor-section">
@@ -49,11 +65,11 @@
     <span class="editor-sublabel">Identificação da Proposta</span>
     <div class="form-grid-4">
       <div class="form-group">
-        <label for="{{ form.reference_code.id_for_label }}">Nº de Referência *</label>
+        <label for="{{ form.reference_code.id_for_label }}">Nº de Referência <span class="req-star">*</span></label>
         {{ form.reference_code }}
       </div>
       <div class="form-group">
-        <label for="{{ form.title.id_for_label }}">Título da Proposta *</label>
+        <label for="{{ form.title.id_for_label }}">Título da Proposta <span class="req-star">*</span></label>
         {{ form.title }}
       </div>
       <div class="form-group">
@@ -67,23 +83,86 @@
     </div>
 
     <hr class="editor-divider">
-    <span class="editor-sublabel">Destinatário / Cliente</span>
-    <div class="form-grid-3">
+    <span class="editor-sublabel">Empresa Responsável e Obra (opcional)</span>
+    <div class="form-grid-2">
       <div class="form-group">
-        <label for="{{ form.client_name.id_for_label }}">Cliente *</label>
-        {{ form.client_name }}
+        <label for="{{ form.responsible_company_name.id_for_label }}">Empresa Responsável</label>
+        {{ form.responsible_company_name }}
       </div>
       <div class="form-group">
-        <label for="{{ form.client_building.id_for_label }}">Empreendimento / Complemento</label>
-        {{ form.client_building }}
+        <label for="{{ form.responsible_company_cnpj.id_for_label }}">CNPJ</label>
+        {{ form.responsible_company_cnpj }}
       </div>
+    </div>
+    <div class="form-group">
+      <label for="{{ form.client_building.id_for_label }}">Obra</label>
+      {{ form.client_building }}
+    </div>
+
+    <hr class="editor-divider">
+    <input type="hidden" name="client_name" id="{{ form.client_name.id_for_label }}" value="{{ form.client_name.value|default:'' }}">
+    <div class="recipients-header-row">
+      <span class="editor-sublabel" style="margin-bottom:0;">Solicitante responsável <span class="req-star">*</span></span>
+      <button type="button" id="add-recipient-btn" class="btn btn-sm">+ Adicionar Cliente</button>
+    </div>
+
+    <div id="proposal-recipients-list" class="recipients-list">
+      {% for r in recipients %}
+        <div class="recipient-row">
+          <div class="form-group recipient-col-prefix">
+            <label>Prefixo</label>
+            <input type="text"
+                   name="recipient_prefix[]"
+                   list="recipient-prefix-datalist"
+                   value="{{ r.prefix }}"
+                   placeholder="At."
+                   autocomplete="off">
+          </div>
+          <div class="form-group recipient-col-name">
+            <label>Nome / Destinatário <span class="req-star">*</span></label>
+            <input type="text"
+                   name="recipient_name[]"
+                   list="clients-datalist"
+                   value="{{ r.name }}"
+                   placeholder="Nome do cliente, arquiteto ou empresa"
+                   autocomplete="off">
+          </div>
+          <div class="form-group recipient-col-contact">
+            <label>Telefone (opcional)</label>
+            <div class="recipient-contact-field">
+              <span class="recipient-contact-badge">TEL.:</span>
+              <input type="text"
+                     name="recipient_phone[]"
+                     value="{{ r.phone }}"
+                     placeholder="Opcional"
+                     autocomplete="off">
+            </div>
+          </div>
+          <div class="form-group recipient-col-contact">
+            <label>E-mail (opcional)</label>
+            <div class="recipient-contact-field">
+              <span class="recipient-contact-badge">E-MAIL:</span>
+              <input type="text"
+                     name="recipient_email[]"
+                     value="{{ r.email }}"
+                     placeholder="Opcional"
+                     autocomplete="off">
+            </div>
+          </div>
+          <div class="recipient-col-remove">
+            <button type="button" class="btn-icon-remove remove-recipient-btn" title="Remover destinatário">×</button>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+    <div id="recipients-validation-alert" class="recipients-validation-alert" hidden></div>
+    <p class="recipients-hint">O prefixo padrão é <strong>At.</strong>, mas pode ser alterado livremente (ex: ARQ., ENG.). Telefone e e-mail são opcionais, se ficarem em branco, não aparecem na proposta.</p>
+
+    <div class="form-grid-4">
       <div class="form-group">
         <label for="{{ form.client_address.id_for_label }}">Endereço</label>
         {{ form.client_address }}
       </div>
-    </div>
-
-    <div class="form-grid-3">
       <div class="form-group">
         <label for="{{ form.client_neighborhood.id_for_label }}">Bairro</label>
         {{ form.client_neighborhood }}
@@ -161,13 +240,13 @@
         <div class="comp-panel">
           <div class="comp-tabs" role="tablist">
             <button type="button" class="comp-tab-btn active" data-comp-tab="linha">
-              1. Linha Especificada <span class="comp-tab-count" data-comp-count="linha">0</span>
+              1. Linha Especificada
             </button>
             <button type="button" class="comp-tab-btn" data-comp-tab="acabamento">
-              2. Acabamento Superficial <span class="comp-tab-count" data-comp-count="acabamento">0</span>
+              2. Acabamento Superficial
             </button>
             <button type="button" class="comp-tab-btn" data-comp-tab="acessorios">
-              3. Acessórios Utilizados <span class="comp-tab-count" data-comp-count="acessorios">0</span>
+              3. Acessórios Utilizados
             </button>
           </div>
 
@@ -296,12 +375,12 @@
         <tbody id="proposal-items-body">
           {% for item in items %}
             <tr>
-              <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="{{ item.order }}" min="1"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" value="{{ item.width|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" value="{{ item.height|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal"></td>
-              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="{{ item.quantity }}" min="1"></td>
+              <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="{{ item.order }}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" value="{{ item.width|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" value="{{ item.height|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="{{ item.quantity }}" min="1" step="1" autocomplete="off"></td>
               <td class="dim-col col-area"><span class="area-pill item-area-display">{{ item.area_m2|dec_ptbr:2|default:'-' }}</span></td>
-              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3">{{ item.description }}</textarea></td>
+              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" autocomplete="off">{{ item.description }}</textarea></td>
               <td class="dim-col col-unit-m2">
                 <input type="text"
                        class="input-inline input-unit-m2"
@@ -310,19 +389,20 @@
                        placeholder="0,00"
                        data-thousands="2"
                        inputmode="decimal"
+                       autocomplete="off"
                        title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
               </td>
-              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" value="{{ item.total_price|dec_ptbr:2 }}" data-thousands="2" inputmode="decimal"></td>
+              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" value="{{ item.total_price|dec_ptbr:2 }}" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
               <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
             </tr>
           {% empty %}
             <tr>
-              <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="1" min="1"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
-              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="1" min="1"></td>
+              <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="1" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="1" min="1" step="1" autocomplete="off"></td>
               <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
-              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço"></textarea></td>
+              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço" autocomplete="off"></textarea></td>
               <td class="dim-col col-unit-m2">
                 <input type="text"
                        class="input-inline input-unit-m2"
@@ -330,9 +410,10 @@
                        placeholder="0,00"
                        data-thousands="2"
                        inputmode="decimal"
+                       autocomplete="off"
                        title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
               </td>
-              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal"></td>
+              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
               <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
             </tr>
           {% endfor %}
@@ -371,7 +452,7 @@
 
     <hr class="editor-divider">
     <span class="editor-sublabel">Prazos e Validade</span>
-    <div class="form-grid-3 deadlines-grid">
+    <div class="form-grid-4 deadlines-grid">
       <div class="form-group">
         <label for="{{ form.validity_days.id_for_label }}">Validade da Proposta</label>
         <div class="input-with-suffix">
@@ -396,13 +477,16 @@
         </div>
         <span id="installation-date-preview" class="deadline-preview"></span>
       </div>
+      <div class="form-group">
+        <label for="{{ form.acceptance_date.id_for_label }}">Data do Aceite (OS)</label>
+        {{ form.acceptance_date }}
+      </div>
     </div>
   </div>
 
   <div class="sticky-editor-bar">
     <div class="sticky-totals">
       <div>Total: <strong id="live-total-display">R$ 0,00</strong></div>
-      <div class="dim-col">Média / m²: <strong id="live-avg-m2-display">-</strong></div>
       <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">R$ 0,00</strong></div>
       <div>À Vista: <strong id="live-cash-display">R$ 0,00</strong></div>
     </div>
