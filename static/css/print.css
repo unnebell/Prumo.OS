@@ -167,6 +167,15 @@
   text-align: justify;
 }
 
+.a4-observation-item {
+  font-size: 9.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  line-height: 1.25;
+  margin: 0 0 2pt;
+  text-align: justify;
+}
+
 .a4-payment-item {
   margin: 0 0 7px;
   line-height: 1.48;

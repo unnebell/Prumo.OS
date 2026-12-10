@@ -128,6 +128,7 @@ class Proposal(models.Model):
     important_notes = models.TextField(
         'Informações Importantes', blank=True, default=DEFAULT_IMPORTANT_NOTES
     )
+    observations = models.TextField('Observações', blank=True)
 
     entry_percent = models.DecimalField(
         'Entrada (%)',

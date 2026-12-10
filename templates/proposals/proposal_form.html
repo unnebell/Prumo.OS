@@ -307,7 +307,7 @@
       {{ form.technical_composition }}
     </div>
 
-    <details class="minimal-details" style="margin-bottom:0;" open>
+    <details class="minimal-details" open>
       <summary>Informações Importantes / Cláusulas</summary>
       <div class="minimal-details-body" style="padding:12px;">
         <div class="form-group" style="margin-bottom:0;">
@@ -315,6 +315,11 @@
         </div>
       </div>
     </details>
+
+    <div class="form-group" style="margin-bottom:0;">
+      <label for="{{ form.observations.id_for_label }}">Observações (opcional)</label>
+      {{ form.observations }}
+    </div>
   </div>
 
   <div class="editor-section">

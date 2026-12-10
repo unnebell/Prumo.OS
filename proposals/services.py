@@ -568,6 +568,12 @@ def _generate_pure_pdf_bytes(proposal, company):
         draw_wrapped(notes, size=9.5)
         y -= 6
 
+    observations = render_proposal_text(proposal.observations, proposal, company)
+    if observations:
+        draw_line('OBSERVAÇÕES:', bold=True, size=10)
+        draw_wrapped(observations.upper(), bold=True, size=9.5)
+        y -= 6
+
     new_page()
     draw_line(proposal.table_title.upper(), bold=True, size=11)
     for item in proposal.items.all():
@@ -853,6 +859,21 @@ def generate_proposal_pdf(proposal, company):
         for line in _split_lines(notes):
             scope_story.append(safe_p(line, notes_style))
 
+    observations = render_proposal_text(proposal.observations, proposal, company)
+    if observations:
+        obs_style = ParagraphStyle(
+            'PrumoObservations',
+            parent=normal,
+            fontName='Helvetica-Bold',
+            fontSize=9.5,
+            leading=11.5,
+            spaceBefore=0,
+            spaceAfter=2,
+        )
+        scope_story.append(Paragraph('<u><b>OBSERVAÇÕES:</b></u>', heading_style))
+        for line in _split_lines(observations):
+            scope_story.append(safe_p(line.upper(), obs_style))
+
     story.append(KeepInFrame(doc.width - 12, doc.height - 12, scope_story, mode='shrink', hAlign='LEFT', vAlign='TOP'))
     story.append(PageBreak())
 
@@ -981,6 +1002,12 @@ def _generate_pure_docx_bytes(proposal, company):
         paragraphs.append(('INFORMAÇÕES IMPORTANTES:', True))
         for line in _split_lines(notes):
             paragraphs.append((line, False))
+
+    observations = render_proposal_text(proposal.observations, proposal, company)
+    if observations:
+        paragraphs.append(('OBSERVAÇÕES:', True))
+        for line in _split_lines(observations):
+            paragraphs.append((line.upper(), True))
 
     p_xml = []
     for text, is_bold in paragraphs:
@@ -1233,6 +1260,23 @@ def generate_proposal_docx(proposal, company):
             pn_line.paragraph_format.line_spacing = 1.0
             rn_line = pn_line.add_run(line)
             rn_line.font.size = Pt(9.5)
+
+    observations = render_proposal_text(proposal.observations, proposal, company)
+    if observations:
+        p_obs = doc.add_paragraph()
+        p_obs.paragraph_format.space_before = Pt(4)
+        p_obs.paragraph_format.space_after = Pt(2)
+        r_obs = p_obs.add_run('OBSERVAÇÕES:')
+        r_obs.bold = True
+        r_obs.underline = True
+        for line in _split_lines(observations):
+            po_line = doc.add_paragraph()
+            po_line.paragraph_format.space_before = Pt(0)
+            po_line.paragraph_format.space_after = Pt(1.5)
+            po_line.paragraph_format.line_spacing = 1.05
+            ro_line = po_line.add_run(line.upper())
+            ro_line.bold = True
+            ro_line.font.size = Pt(9.5)
 
     doc.add_page_break()
     items = list(proposal.items.all())

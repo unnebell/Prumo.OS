@@ -631,6 +631,9 @@ def proposal_preview(request, pk):
             'rendered_notes': [
                 line for line in render_proposal_text(proposal.important_notes, proposal, company).splitlines() if line.strip()
             ],
+            'rendered_observations': [
+                line for line in render_proposal_text(proposal.observations, proposal, company).splitlines() if line.strip()
+            ],
             'formatted_date': format_date_ptbr(proposal.issue_date),
             'material_deadline_display': format_material_deadline_text(proposal),
             'installation_deadline_display': format_installation_deadline_text(proposal),

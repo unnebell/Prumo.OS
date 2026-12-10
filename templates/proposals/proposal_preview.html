@@ -103,6 +103,13 @@
       {% endfor %}
     {% endif %}
 
+    {% if rendered_observations %}
+      <div class="a4-block a4-section-title">OBSERVAÇÕES:</div>
+      {% for line in rendered_observations %}
+        <div class="a4-block a4-observation-item">{{ line }}</div>
+      {% endfor %}
+    {% endif %}
+
     <div class="a4-block a4-table-block">
       <table class="a4-table">
         <thead>
