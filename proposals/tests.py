@@ -230,7 +230,7 @@ class PrumoSystemTests(TestCase):
         resp_edit_m2 = self.client.get(reverse('proposals:edit', args=[created_prop.pk]))
         self.assertContains(resp_edit_m2, 'Valor / m² (R$)')
         self.assertContains(resp_edit_m2, 'name="item_price_m2[]"')
-        self.assertContains(resp_edit_m2, 'live-avg-m2-display')
+        self.assertNotContains(resp_edit_m2, 'live-avg-m2-display')
         self.assertContains(resp_edit_m2, '625,00')
 
         # Criação com cliente novo digitado diretamente e sem colunas de dimensões
@@ -325,6 +325,7 @@ class PrumoSystemTests(TestCase):
 
                 resp_preview = self.client.get(reverse('proposals:preview', args=[proposal.pk]))
                 self.assertEqual(resp_preview.status_code, 200)
+                self.assertNotContains(resp_preview, 'Logo / Empresa')
                 self.assertContains(resp_preview, 'SR. IGOR FLORENZANO')
                 self.assertContains(resp_preview, 'Alumínio Hydro linha GoldSlim')
                 self.assertContains(resp_preview, 'COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:')
@@ -336,6 +337,8 @@ class PrumoSystemTests(TestCase):
                 self.assertContains(resp_preview, 'data-ref-code="260K_26"')
                 self.assertContains(resp_preview, cfg.logo.url)
                 self.assertContains(resp_preview, 'R$ 7.650,00')
+                self.assertContains(resp_preview, 'e restante (<strong>R$ 3.825,00</strong>) na entrega.')
+                self.assertNotContains(resp_preview, 'restante (50%) na entrega.')
                 self.assertContains(resp_preview, '20 dias úteis após o aceite.')
                 self.assertContains(
                     resp_preview,
@@ -358,6 +361,7 @@ class PrumoSystemTests(TestCase):
                     self.assertTrue(any(n.startswith('word/media/') for n in names))
                     xml_content = zf.read('word/document.xml').decode('utf-8')
                     self.assertIn('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', xml_content)
+                    self.assertIn('e restante (R$ 3.825,00) na entrega.', xml_content)
                     self.assertIn('IGOR FLORENZANO', xml_content)
                     self.assertIn(
                         '15 dias úteis após recebimento de material, de acordo com o cronograma da obra e vãos prontos.',
@@ -794,3 +798,254 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_logs, '00 - Silvio')
         self.assertContains(resp_logs, '02 - Kauã')
         self.assertContains(resp_logs, '03 - Solange')
+
+    def test_multiple_recipients_prefixes_and_optional_contacts(self):
+        resp_form = self.client.get(reverse('proposals:create'))
+        self.assertEqual(resp_form.status_code, 200)
+        self.assertNotContains(resp_form, 'data-comp-count')
+        self.assertContains(resp_form, 'class="proposal-editor" autocomplete="off"')
+        self.assertContains(resp_form, 'class="req-star"')
+        self.assertContains(resp_form, 'Solicitante responsável')
+        self.assertContains(resp_form, 'Telefone e e-mail são opcionais, se ficarem em branco, não aparecem na proposta.')
+        self.assertContains(resp_form, 'id="recipients-validation-alert"')
+        self.assertContains(resp_form, 'type="number" class="input-inline" name="item_qty[]"')
+        self.assertContains(resp_form, 'name="responsible_company_name"')
+        self.assertContains(resp_form, 'name="responsible_company_cnpj"')
+        self.assertContains(resp_form, 'name="recipient_prefix[]"')
+        self.assertContains(resp_form, 'name="recipient_name[]"')
+        self.assertContains(resp_form, 'name="recipient_phone[]"')
+        self.assertContains(resp_form, 'name="recipient_email[]"')
+        self.assertContains(resp_form, 'add-recipient-btn')
+        self.assertContains(resp_form, 'value="At."')
+
+        resp_create = self.client.post(
+            reverse('proposals:create'),
+            {
+                'reference_code': 'MULTI_01',
+                'responsible_company_name': 'Construtora Alfa Ltda',
+                'responsible_company_cnpj': '12.345.678/0001-99',
+                'title': 'ESQUADRIAS MULTI',
+                'city': 'Belém',
+                'issue_date': '2026-10-26',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'has_dimensions_columns': 'on',
+                'recipient_prefix[]': ['At.', 'ARQ.', 'ENG.', 'At.', ''],
+                'recipient_name[]': [
+                    'João Silva',
+                    'Marina Costa',
+                    'Carlos Souza',
+                    'Ana Lima',
+                    'Construtora Norte',
+                ],
+                'recipient_phone[]': ['(91) 99999-1111', '', '(91) 98888-2222', '', ''],
+                'recipient_email[]': ['', 'marina@arq.com', 'carlos@eng.com', '', ''],
+                'client_building': 'Residencial Horizon',
+                'client_address': 'Av. Gentil, 500',
+                'client_city': 'Belém',
+                'client_state': 'PA',
+                'item_order[]': ['1'],
+                'item_width[]': ['1,200'],
+                'item_height[]': ['1,500'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Janela'],
+                'item_price[]': ['2000,00'],
+            },
+        )
+        self.assertEqual(resp_create.status_code, 302)
+        prop = Proposal.objects.get(reference_code='MULTI_01')
+        self.assertEqual(prop.recipients.count(), 5)
+        self.assertEqual(prop.client.name, 'João Silva')
+        self.assertEqual(prop.client.phone, '(91) 99999-1111')
+        self.assertEqual(prop.responsible_company_name, 'Construtora Alfa Ltda')
+        self.assertEqual(prop.responsible_company_cnpj, '12.345.678/0001-99')
+
+        expected_lines = [
+            'Construtora Alfa Ltda - CNPJ: 12.345.678/0001-99',
+            'OBRA: Residencial Horizon',
+            'At. João Silva - TEL.: (91) 99999-1111',
+            'ARQ. Marina Costa - E-MAIL: marina@arq.com',
+            'ENG. Carlos Souza - TEL.: (91) 98888-2222 | E-MAIL: carlos@eng.com',
+            'At. Ana Lima',
+            'Construtora Norte',
+        ]
+
+        resp_preview = self.client.get(reverse('proposals:preview', args=[prop.pk]))
+        self.assertEqual(resp_preview.status_code, 200)
+        preview_html = resp_preview.content.decode('utf-8')
+        for line in expected_lines:
+            self.assertContains(resp_preview, line)
+        # Empresa Responsável -> Obra -> Primeiro Cliente (nessa ordem)
+        pos_comp = preview_html.index('Construtora Alfa Ltda - CNPJ: 12.345.678/0001-99')
+        pos_obra = preview_html.index('OBRA: Residencial Horizon')
+        pos_client = preview_html.index('At. João Silva - TEL.: (91) 99999-1111')
+        self.assertLess(pos_comp, pos_obra)
+        self.assertLess(pos_obra, pos_client)
+
+        # PDF
+        resp_pdf = self.client.get(reverse('proposals:pdf', args=[prop.pk]))
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertTrue(resp_pdf.content.startswith(b'%PDF'))
+
+        # DOCX
+        resp_docx = self.client.get(reverse('proposals:docx', args=[prop.pk]))
+        self.assertEqual(resp_docx.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(resp_docx.content)) as zf:
+            xml_content = zf.read('word/document.xml').decode('utf-8')
+            for line in expected_lines:
+                self.assertIn(line.upper(), xml_content)
+            self.assertLess(
+                xml_content.index('CONSTRUTORA ALFA LTDA - CNPJ: 12.345.678/0001-99'),
+                xml_content.index('OBRA: RESIDENCIAL HORIZON'),
+            )
+            self.assertLess(
+                xml_content.index('OBRA: RESIDENCIAL HORIZON'),
+                xml_content.index('AT. JOÃO SILVA - TEL.: (91) 99999-1111'),
+            )
+
+        # Busca na listagem encontra por destinatário secundário
+        resp_search = self.client.get(reverse('proposals:list'), {'q': 'Marina Costa'})
+        self.assertContains(resp_search, 'MULTI_01')
+
+        # Edição mantém e atualiza destinatários e empresa/obra opcionais (apenas nome da empresa, sem CNPJ e sem Obra)
+        resp_edit_get = self.client.get(reverse('proposals:edit', args=[prop.pk]))
+        self.assertContains(resp_edit_get, 'Marina Costa')
+        self.assertContains(resp_edit_get, 'ARQ.')
+
+        resp_edit_post = self.client.post(
+            reverse('proposals:edit', args=[prop.pk]),
+            {
+                'reference_code': 'MULTI_01',
+                'responsible_company_name': 'Somente Nome Ltda',
+                'responsible_company_cnpj': '',
+                'title': 'ESQUADRIAS MULTI',
+                'city': 'Belém',
+                'issue_date': '2026-10-26',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'has_dimensions_columns': 'on',
+                'recipient_prefix[]': ['ENG.'],
+                'recipient_name[]': ['Pedro Rocha'],
+                'recipient_phone[]': [''],
+                'recipient_email[]': ['pedro@rocha.com'],
+                'client_building': '',
+                'item_order[]': ['1'],
+                'item_width[]': ['1,200'],
+                'item_height[]': ['1,500'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Janela'],
+                'item_price[]': ['2000,00'],
+            },
+        )
+        self.assertEqual(resp_edit_post.status_code, 302)
+        prop.refresh_from_db()
+        self.assertEqual(prop.recipients.count(), 1)
+        self.assertEqual(prop.recipients.first().prefix, 'ENG.')
+        self.assertEqual(prop.recipients.first().name, 'Pedro Rocha')
+        self.assertEqual(prop.responsible_company_name, 'Somente Nome Ltda')
+        self.assertEqual(prop.responsible_company_cnpj, '')
+
+        resp_preview_after = self.client.get(reverse('proposals:preview', args=[prop.pk]))
+        self.assertContains(resp_preview_after, 'Somente Nome Ltda')
+        self.assertNotContains(resp_preview_after, 'CNPJ:')
+        self.assertContains(resp_preview_after, 'ENG. Pedro Rocha - E-MAIL: pedro@rocha.com')
+        self.assertNotContains(resp_preview_after, 'TEL.:')
+
+        # Duplicação copia os destinatários e empresa responsável
+        resp_dup = self.client.post(reverse('proposals:duplicate', args=[prop.pk]))
+        self.assertEqual(resp_dup.status_code, 302)
+        dup_prop = Proposal.objects.exclude(pk=prop.pk).order_by('-id').first()
+        self.assertEqual(dup_prop.recipients.count(), 1)
+        self.assertEqual(dup_prop.recipients.first().name, 'Pedro Rocha')
+        self.assertEqual(dup_prop.recipients.first().prefix, 'ENG.')
+        self.assertEqual(dup_prop.responsible_company_name, 'Somente Nome Ltda')
+
+    def test_client_and_user_same_name_separation(self):
+        kaua = User.objects.get(username='Kauã')
+        silvio = User.objects.get(username='Silvio')
+
+        # Proposta 1: cliente se chama "Silvio", mas foi criada pelo usuário Kauã
+        self.client.force_login(kaua)
+        resp1 = self.client.post(
+            reverse('proposals:create'),
+            {
+                'reference_code': 'PROP_CLI_01',
+                'title': 'ESQUADRIAS PORTA',
+                'city': 'Belém',
+                'issue_date': '2026-10-27',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'recipient_prefix[]': ['At.'],
+                'recipient_name[]': ['Silvio'],
+                'item_order[]': ['1'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Porta'],
+                'item_price[]': ['1000,00'],
+            },
+            follow=True,
+        )
+        self.assertEqual(resp1.status_code, 200)
+
+        # Proposta 2: cliente se chama "Outro Cliente", criada pelo usuário Silvio
+        self.client.force_login(silvio)
+        resp2 = self.client.post(
+            reverse('proposals:create'),
+            {
+                'reference_code': 'PROP_USR_02',
+                'title': 'ESQUADRIAS JANELA',
+                'city': 'Belém',
+                'issue_date': '2026-10-27',
+                'intro_text': DEFAULT_INTRO_TEXT,
+                'entry_percent': '50',
+                'cash_discount_percent': '5',
+                'material_deadline_days': '20',
+                'installation_deadline_days': '15',
+                'validity_days': '5',
+                'table_title': 'Esquadrias',
+                'recipient_prefix[]': ['At.'],
+                'recipient_name[]': ['Outro Cliente'],
+                'item_order[]': ['1'],
+                'item_qty[]': ['1'],
+                'item_desc[]': ['Janela'],
+                'item_price[]': ['2000,00'],
+            },
+            follow=True,
+        )
+        self.assertEqual(resp2.status_code, 200)
+
+        # Busca textual "Silvio" em proposals:list retorna apenas o cliente Silvio
+        resp_list_q = self.client.get(reverse('proposals:list'), {'q': 'Silvio'})
+        self.assertContains(resp_list_q, 'PROP_CLI_01')
+        self.assertNotContains(resp_list_q, 'PROP_USR_02')
+        self.assertContains(resp_list_q, 'user-pill-sm')
+
+        # Filtro por usuário Silvio em proposals:list retorna apenas a proposta criada pelo usuário Silvio
+        resp_list_user = self.client.get(reverse('proposals:list'), {'user': str(silvio.pk)})
+        self.assertContains(resp_list_user, 'PROP_USR_02')
+        self.assertNotContains(resp_list_user, 'PROP_CLI_01')
+
+        # Busca textual "Silvio" em proposals:logs retorna apenas logs do cliente Silvio
+        resp_logs_q = self.client.get(reverse('proposals:logs'), {'q': 'Silvio'})
+        self.assertContains(resp_logs_q, 'PROP_CLI_01')
+        self.assertNotContains(resp_logs_q, 'PROP_USR_02')
+        self.assertContains(resp_logs_q, 'user-pill-sm')
+
+        # Filtro por usuário Silvio em proposals:logs retorna apenas logs do usuário Silvio
+        resp_logs_user = self.client.get(reverse('proposals:logs'), {'user': str(silvio.pk)})
+        self.assertContains(resp_logs_user, 'PROP_USR_02')
+        self.assertNotContains(resp_logs_user, 'PROP_CLI_01')
