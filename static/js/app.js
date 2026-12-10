@@ -118,7 +118,7 @@
       }
       digits = digits.replace(/^0+(?=\d)/, '');
       const minVal = e.target.min !== '' ? parseInt(e.target.min, 10) : 0;
-      const maxVal = e.target.max !== '' ? parseInt(e.target.max, 10) : 100;
+      const maxVal = e.target.max !== '' ? parseInt(e.target.max, 10) : null;
       let num = parseInt(digits, 10);
       if (num < minVal) num = minVal;
       if (maxVal !== null && num > maxVal) num = maxVal;
@@ -258,12 +258,181 @@
     });
   }
 
-  // Autocompletar endereço caso escolha um cliente já cadastrado no datalist (mantendo digitação livre)
-  const clientNameInput = document.querySelector('[name="client_name"]');
+  // Gerenciamento dinâmico de múltiplos destinatários/clientes + autocompletar do datalist
+  const recipientsList = document.getElementById('proposal-recipients-list');
+  const addRecipientBtn = document.getElementById('add-recipient-btn');
+  const hiddenClientNameInput = document.querySelector('[name="client_name"]');
   const clientDatalist = document.getElementById('clients-datalist');
-  if (clientNameInput && clientDatalist) {
-    clientNameInput.addEventListener('change', function () {
-      const val = clientNameInput.value.trim().toLowerCase();
+
+  const syncHiddenClientName = () => {
+    if (!recipientsList || !hiddenClientNameInput) return;
+    const names = Array.from(recipientsList.querySelectorAll('[name="recipient_name[]"]'))
+      .map((inp) => inp.value.trim())
+      .filter(Boolean);
+    hiddenClientNameInput.value = names[0] || '';
+  };
+
+  if (recipientsList) {
+    const buildRecipientRow = () => {
+      const row = document.createElement('div');
+      row.className = 'recipient-row';
+      row.innerHTML = `
+        <div class="form-group recipient-col-prefix">
+          <label>Prefixo</label>
+          <input type="text" name="recipient_prefix[]" list="recipient-prefix-datalist" value="At." placeholder="At." autocomplete="off">
+        </div>
+        <div class="form-group recipient-col-name">
+          <label>Nome / Destinatário <span class="req-star">*</span></label>
+          <input type="text" name="recipient_name[]" list="clients-datalist" placeholder="Nome do cliente, arquiteto ou empresa" autocomplete="off">
+        </div>
+        <div class="form-group recipient-col-contact">
+          <label>Telefone (opcional)</label>
+          <div class="recipient-contact-field">
+            <span class="recipient-contact-badge">TEL.:</span>
+            <input type="text" name="recipient_phone[]" placeholder="Opcional" autocomplete="off">
+          </div>
+        </div>
+        <div class="form-group recipient-col-contact">
+          <label>E-mail (opcional)</label>
+          <div class="recipient-contact-field">
+            <span class="recipient-contact-badge">E-MAIL:</span>
+            <input type="text" name="recipient_email[]" placeholder="Opcional" autocomplete="off">
+          </div>
+        </div>
+        <div class="recipient-col-remove">
+          <button type="button" class="btn-icon-remove remove-recipient-btn" title="Remover destinatário">×</button>
+        </div>
+      `;
+      return row;
+    };
+
+    const autocompleteRowFromDatalist = (nameInput) => {
+      if (!clientDatalist) return;
+      const val = nameInput.value.trim().toLowerCase();
+      if (!val) return;
+      const match = Array.from(clientDatalist.options).find(
+        (opt) => (opt.value || '').trim().toLowerCase() === val
+      );
+      if (!match) return;
+
+      const row = nameInput.closest('.recipient-row');
+      if (row) {
+        const phoneInput = row.querySelector('[name="recipient_phone[]"]');
+        const emailInput = row.querySelector('[name="recipient_email[]"]');
+        if (phoneInput && !phoneInput.value.trim() && match.dataset.phone) {
+          phoneInput.value = match.dataset.phone;
+        }
+        if (emailInput && !emailInput.value.trim() && match.dataset.email) {
+          emailInput.value = match.dataset.email;
+        }
+      }
+
+      const allRows = Array.from(recipientsList.querySelectorAll('.recipient-row'));
+      if (row && allRows.indexOf(row) === 0) {
+        const setIfEmpty = (fieldName, dataVal) => {
+          const el = document.querySelector(`[name="${fieldName}"]`);
+          if (el && !el.value.trim() && dataVal) {
+            el.value = dataVal;
+          }
+        };
+        setIfEmpty('client_building', match.dataset.building);
+        setIfEmpty('client_address', match.dataset.address);
+        setIfEmpty('client_neighborhood', match.dataset.neighborhood);
+        setIfEmpty('client_city', match.dataset.city);
+        setIfEmpty('client_state', match.dataset.state);
+      }
+    };
+
+    if (addRecipientBtn) {
+      addRecipientBtn.addEventListener('click', function () {
+        const newRow = buildRecipientRow();
+        recipientsList.appendChild(newRow);
+        newRow.querySelector('[name="recipient_name[]"]')?.focus();
+        syncHiddenClientName();
+      });
+    }
+
+    const recipientsAlert = document.getElementById('recipients-validation-alert');
+
+    const clearRecipientValidation = () => {
+      recipientsList.querySelectorAll('.input-invalid').forEach((el) => el.classList.remove('input-invalid'));
+      if (recipientsAlert) {
+        recipientsAlert.textContent = '';
+        recipientsAlert.hidden = true;
+      }
+    };
+
+    recipientsList.addEventListener('click', function (e) {
+      const removeBtn = e.target.closest('.remove-recipient-btn');
+      if (!removeBtn) return;
+      const rows = recipientsList.querySelectorAll('.recipient-row');
+      const row = removeBtn.closest('.recipient-row');
+      if (!row) return;
+      if (rows.length > 1) {
+        row.remove();
+      } else {
+        const prefixEl = row.querySelector('[name="recipient_prefix[]"]');
+        if (prefixEl) prefixEl.value = 'At.';
+        const nameEl = row.querySelector('[name="recipient_name[]"]');
+        if (nameEl) nameEl.value = '';
+        const phoneEl = row.querySelector('[name="recipient_phone[]"]');
+        if (phoneEl) phoneEl.value = '';
+        const emailEl = row.querySelector('[name="recipient_email[]"]');
+        if (emailEl) emailEl.value = '';
+      }
+      clearRecipientValidation();
+      syncHiddenClientName();
+    });
+
+    recipientsList.addEventListener('input', function (e) {
+      if (e.target.matches('[name="recipient_name[]"]')) {
+        if (e.target.value.trim()) {
+          e.target.classList.remove('input-invalid');
+        }
+        const stillEmpty = Array.from(recipientsList.querySelectorAll('[name="recipient_name[]"]')).some(
+          (inp) => !inp.value.trim()
+        );
+        if (!stillEmpty && recipientsAlert) {
+          recipientsAlert.textContent = '';
+          recipientsAlert.hidden = true;
+        }
+        syncHiddenClientName();
+      }
+    });
+
+    recipientsList.addEventListener('change', function (e) {
+      if (e.target.matches('[name="recipient_name[]"]')) {
+        autocompleteRowFromDatalist(e.target);
+        syncHiddenClientName();
+      }
+    });
+
+    const parentForm = recipientsList.closest('form');
+    if (parentForm) {
+      parentForm.addEventListener('submit', function (e) {
+        syncHiddenClientName();
+        const nameInputs = Array.from(recipientsList.querySelectorAll('[name="recipient_name[]"]'));
+        const firstEmpty = nameInputs.find((inp) => !inp.value.trim());
+        if (firstEmpty) {
+          e.preventDefault();
+          clearRecipientValidation();
+          nameInputs.forEach((inp) => {
+            if (!inp.value.trim()) inp.classList.add('input-invalid');
+          });
+          if (recipientsAlert) {
+            recipientsAlert.textContent =
+              'Falta preencher campos obrigatórios: informe o nome do solicitante ou remova a linha em branco.';
+            recipientsAlert.hidden = false;
+          }
+          firstEmpty.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          firstEmpty.focus();
+        }
+      });
+    }
+    syncHiddenClientName();
+  } else if (hiddenClientNameInput && clientDatalist) {
+    hiddenClientNameInput.addEventListener('change', function () {
+      const val = hiddenClientNameInput.value.trim().toLowerCase();
       if (!val) return;
       const match = Array.from(clientDatalist.options).find(
         (opt) => (opt.value || '').trim().toLowerCase() === val
@@ -527,6 +696,10 @@
     });
   }
 
+  function roundUpPrice(val) {
+    return Math.ceil(Math.round(Math.max(0, val) * 1e6) / 1e6);
+  }
+
   function recalculateProposal(changedTarget) {
     if (!itemsBody) return;
     let grandTotal = 0;
@@ -535,9 +708,13 @@
       const orderInput = tr.querySelector('[name="item_order[]"]');
       if (orderInput && !orderInput.value) orderInput.value = idx + 1;
 
-      const w = parseBrNumber(tr.querySelector('[name="item_width[]"]')?.value);
-      const h = parseBrNumber(tr.querySelector('[name="item_height[]"]')?.value);
-      const q = Math.max(1, parseInt(tr.querySelector('[name="item_qty[]"]')?.value || '1', 10) || 1);
+      const widthInput = tr.querySelector('[name="item_width[]"]');
+      const heightInput = tr.querySelector('[name="item_height[]"]');
+      const qtyInput = tr.querySelector('[name="item_qty[]"]');
+
+      const w = parseBrNumber(widthInput?.value);
+      const h = parseBrNumber(heightInput?.value);
+      const q = Math.max(1, parseInt(qtyInput?.value || '1', 10) || 1);
       const area = (w > 0 && h > 0) ? Math.round(w * h * q * 100) / 100 : 0;
       const areaCell = tr.querySelector('.item-area-display');
       if (areaCell) {
@@ -546,6 +723,10 @@
 
       const unitInput = tr.querySelector('[name="item_price_m2[]"]');
       const priceInput = tr.querySelector('[name="item_price[]"]');
+      const isDimOrQty = Boolean(
+        changedTarget &&
+          (changedTarget === widthInput || changedTarget === heightInput || changedTarget === qtyInput)
+      );
 
       if (unitInput && priceInput) {
         if (changedTarget === unitInput) {
@@ -553,7 +734,7 @@
           if (area > 0) {
             const unitVal = parseBrNumber(unitInput.value);
             priceInput.value = unitInput.value.trim()
-              ? formatBr(Math.round(unitVal * area * 100) / 100)
+              ? formatBr(roundUpPrice(unitVal * area))
               : '';
           }
         } else if (changedTarget === priceInput) {
@@ -566,10 +747,17 @@
           } else {
             unitInput.value = '';
           }
+        } else if (isDimOrQty) {
+          if (area > 0 && unitInput.value.trim() !== '') {
+            const unitVal = parseBrNumber(unitInput.value);
+            if (unitVal > 0) {
+              priceInput.value = formatBr(roundUpPrice(unitVal * area));
+            }
+          }
         } else if (tr.dataset.priceSource === 'unit' && unitInput.value.trim() !== '') {
           if (area > 0) {
             const unitVal = parseBrNumber(unitInput.value);
-            priceInput.value = formatBr(Math.round(unitVal * area * 100) / 100);
+            priceInput.value = formatBr(roundUpPrice(unitVal * area));
           }
         } else if (document.activeElement !== unitInput) {
           const totalVal = parseBrNumber(priceInput.value);
@@ -636,14 +824,14 @@
     const nextOrder = itemData?.order ?? (itemsBody.querySelectorAll('tr').length + 1);
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td class="col-item"><input type="number" class="input-inline" name="item_order[]" value="${nextOrder}" min="1"></td>
-      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
-      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal"></td>
-      <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="${itemData?.quantity ?? 1}" min="1"></td>
+      <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="${nextOrder}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+      <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+      <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="${itemData?.quantity ?? 1}" min="1" step="1" autocomplete="off"></td>
       <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
-      <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço"></textarea></td>
-      <td class="dim-col col-unit-m2"><input type="text" class="input-inline input-unit-m2" name="item_price_m2[]" placeholder="0,00" data-thousands="2" inputmode="decimal" title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)"></td>
-      <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal"></td>
+      <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço" autocomplete="off"></textarea></td>
+      <td class="dim-col col-unit-m2"><input type="text" class="input-inline input-unit-m2" name="item_price_m2[]" placeholder="0,00" data-thousands="2" inputmode="decimal" autocomplete="off" title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)"></td>
+      <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
       <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
     `;
     if (itemData) {
@@ -694,6 +882,9 @@
 
   if (itemsBody) {
     itemsBody.addEventListener('input', function (e) {
+      recalculateProposal(e.target);
+    });
+    itemsBody.addEventListener('change', function (e) {
       recalculateProposal(e.target);
     });
     document.querySelector('[name="entry_percent"]')?.addEventListener('input', recalculateProposal);
@@ -782,8 +973,7 @@
     }
   });
 
-  // Paginação real A4 no preview da proposta:
-  // Página 1 = todo o escopo (com auto-ajuste se necessário); Página 2+ = tabela de itens e assinaturas.
+  // Paginação real A4 no preview da proposta e da Ordem de Serviço
   function paginateA4Preview() {
     const pagesContainer = document.getElementById('a4-pages-container');
     const sourceContent = document.getElementById('a4-source-content');
@@ -791,6 +981,8 @@
 
     pagesContainer.innerHTML = '';
     const refCode = pagesContainer.dataset.refCode || '';
+    const headerLabel = pagesContainer.dataset.headerLabel || `Ref.: Proposta Técnica/Comercial. nº ${refCode}`;
+    const flowMode = pagesContainer.dataset.flowMode || 'proposal';
     const pages = [];
 
     const createPage = () => {
@@ -798,11 +990,12 @@
       page.className = 'a4-page';
       page.innerHTML = `
         <div class="a4-page-header">
-          <div class="a4-ref">Ref.: Proposta Técnica/Comercial. nº ${refCode}</div>
+          <div class="a4-ref"></div>
           <div class="a4-page-num"></div>
         </div>
         <div class="a4-page-body"></div>
       `;
+      page.querySelector('.a4-ref').textContent = headerLabel;
       pagesContainer.appendChild(page);
       pages.push(page);
       return page;
@@ -817,50 +1010,12 @@
       return pageEl.clientHeight - padV - headerH - 2;
     };
 
-    const blocks = Array.from(sourceContent.children);
-    const tableIdx = blocks.findIndex((b) => b.classList.contains('a4-table-block'));
-    const scopeBlocks = tableIdx === -1 ? blocks : blocks.slice(0, tableIdx);
-    const postScopeBlocks = tableIdx === -1 ? [] : blocks.slice(tableIdx);
-
-    // Página 1: obrigatoriamente todo o escopo da proposta em 1 página
-    const scopePage = createPage();
-    const scopeBody = scopePage.querySelector('.a4-page-body');
-    const scopeMaxH = getMaxBodyHeight(scopePage);
-
-    scopeBlocks.forEach((block) => {
-      scopeBody.appendChild(block.cloneNode(true));
-    });
-
-    if (scopeBody.scrollHeight > scopeMaxH) {
-      scopeBody.classList.add('a4-scope-compact');
-    }
-
-    if (scopeBody.scrollHeight > scopeMaxH) {
-      let low = 0.55;
-      let high = 1.0;
-      for (let i = 0; i < 8; i++) {
-        const mid = (low + high) / 2;
-        scopeBody.style.transformOrigin = 'top left';
-        scopeBody.style.width = `${(100 / mid).toFixed(3)}%`;
-        scopeBody.style.transform = `scale(${mid.toFixed(4)})`;
-        if (scopeBody.scrollHeight * mid <= scopeMaxH) {
-          low = mid;
-        } else {
-          high = mid;
-        }
-      }
-      scopeBody.style.transformOrigin = 'top left';
-      scopeBody.style.width = `${(100 / low).toFixed(3)}%`;
-      scopeBody.style.transform = `scale(${low.toFixed(4)})`;
-    }
-
-    // Página 2 em diante: tabela de itens e assinaturas
-    if (postScopeBlocks.length > 0) {
-      let currentPage = createPage();
+    const appendBlocksPaginated = (blocksToAppend, initialPage) => {
+      let currentPage = initialPage || createPage();
       let currentBody = currentPage.querySelector('.a4-page-body');
       let maxH = getMaxBodyHeight(currentPage);
 
-      postScopeBlocks.forEach((block) => {
+      blocksToAppend.forEach((block) => {
         if (block.classList.contains('a4-table-block')) {
           const origTable = block.querySelector('table.a4-table');
           if (!origTable) return;
@@ -881,6 +1036,13 @@
           };
 
           let chunk = startNewTableChunk();
+          if (currentBody.offsetHeight > maxH && currentBody.children.length > 1) {
+            chunk.wrap.remove();
+            currentPage = createPage();
+            currentBody = currentPage.querySelector('.a4-page-body');
+            maxH = getMaxBodyHeight(currentPage);
+            chunk = startNewTableChunk();
+          }
           rows.forEach((row) => {
             const clonedRow = row.cloneNode(true);
             chunk.tbody.appendChild(clonedRow);
@@ -911,6 +1073,52 @@
           currentBody.appendChild(clone);
         }
       });
+    };
+
+    const blocks = Array.from(sourceContent.children);
+    if (flowMode === 'continuous') {
+      appendBlocksPaginated(blocks, createPage());
+    } else {
+      const tableIdx = blocks.findIndex((b) => b.classList.contains('a4-table-block'));
+      const scopeBlocks = tableIdx === -1 ? blocks : blocks.slice(0, tableIdx);
+      const postScopeBlocks = tableIdx === -1 ? [] : blocks.slice(tableIdx);
+
+      // Página 1: obrigatoriamente todo o escopo da proposta em 1 página
+      const scopePage = createPage();
+      const scopeBody = scopePage.querySelector('.a4-page-body');
+      const scopeMaxH = getMaxBodyHeight(scopePage);
+
+      scopeBlocks.forEach((block) => {
+        scopeBody.appendChild(block.cloneNode(true));
+      });
+
+      if (scopeBody.scrollHeight > scopeMaxH) {
+        scopeBody.classList.add('a4-scope-compact');
+      }
+
+      if (scopeBody.scrollHeight > scopeMaxH) {
+        let low = 0.55;
+        let high = 1.0;
+        for (let i = 0; i < 8; i++) {
+          const mid = (low + high) / 2;
+          scopeBody.style.transformOrigin = 'top left';
+          scopeBody.style.width = `${(100 / mid).toFixed(3)}%`;
+          scopeBody.style.transform = `scale(${mid.toFixed(4)})`;
+          if (scopeBody.scrollHeight * mid <= scopeMaxH) {
+            low = mid;
+          } else {
+            high = mid;
+          }
+        }
+        scopeBody.style.transformOrigin = 'top left';
+        scopeBody.style.width = `${(100 / low).toFixed(3)}%`;
+        scopeBody.style.transform = `scale(${low.toFixed(4)})`;
+      }
+
+      // Página 2 em diante: tabela de itens e assinaturas
+      if (postScopeBlocks.length > 0) {
+        appendBlocksPaginated(postScopeBlocks, createPage());
+      }
     }
 
     const totalPages = pages.length;
