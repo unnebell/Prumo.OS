@@ -2,10 +2,12 @@ import csv
 import io
 import os
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape
 
 MONTHS_PT = {
@@ -347,6 +349,96 @@ def format_entry_payment_html(proposal):
     if is_half:
         return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante na entrega.'
     return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
+
+
+def format_simplified_payment_lines(proposal, html=False, has_variations=False):
+    """Returns simplified (installment_line, cash_line), showing values when there are no variations."""
+    pct_val = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
+    installments = max(1, int(proposal.installments_count or 1))
+    disc_val = proposal.cash_discount_percent if proposal.cash_discount_percent is not None else Decimal('5')
+
+    pct_txt = format_decimal_ptbr(pct_val, 0)
+    disc_txt = format_decimal_ptbr(disc_val, 0)
+    bold = (lambda s: f'<b>{s}</b>') if html else (lambda s: str(s))
+
+    if has_variations:
+        if pct_val <= 0:
+            vez_word = 'vez' if installments == 1 else 'vezes'
+            installment_line = f'- Pagamento parcelado em {bold(installments)} {vez_word}.'
+        elif installments > 1:
+            installment_line = f'- Entrada de {bold(pct_txt + "%")} e restante em {bold(installments)} parcelas.'
+        else:
+            installment_line = f'- Entrada de {bold(pct_txt + "%")} e restante na entrega.'
+
+        if disc_val > 0:
+            cash_line = f'- Pagamento à vista no ato do aceite com {bold(disc_txt + "%")} de desconto.'
+        else:
+            cash_line = '- Pagamento à vista no ato do aceite.'
+        return installment_line, cash_line
+
+    entry_str = format_brl(proposal.entry_value)
+    rem_str = format_brl(proposal.remaining_value)
+    inst_str = format_brl(proposal.installment_value)
+    cash_str = format_brl(proposal.cash_value)
+
+    if pct_val <= 0:
+        vez_word = 'vez' if installments == 1 else 'vezes'
+        installment_line = f'- Pagamento parcelado em {bold(installments)} {vez_word} de {bold(inst_str)}.'
+    elif installments > 1:
+        installment_line = (
+            f'- Entrada de {bold(pct_txt + "%")} ({bold(entry_str)}) '
+            f'e restante em {bold(installments)} parcelas de {bold(inst_str)}.'
+        )
+    elif pct_val == Decimal('50'):
+        installment_line = f'- Entrada de {bold(pct_txt + "%")} ({bold(entry_str)}) e restante na entrega.'
+    else:
+        installment_line = (
+            f'- Entrada de {bold(pct_txt + "%")} ({bold(entry_str)}) '
+            f'e restante ({bold(rem_str)}) na entrega.'
+        )
+
+    if disc_val > 0:
+        cash_line = f'- Pagamento à vista no ato do aceite com {bold(disc_txt + "%")} de desconto: {bold(cash_str)}.'
+    else:
+        cash_line = f'- Pagamento à vista no ato do aceite: {bold(cash_str)}.'
+
+    return installment_line, cash_line
+
+
+def build_proposal_download_header(proposal, extension, doc_label='Proposta'):
+    """Builds RFC 5987 Content-Disposition header with company or first recipient name + title + reference."""
+    comp_name = (getattr(proposal, 'responsible_company_name', '') or '').strip()
+    if comp_name:
+        target_name = comp_name
+    else:
+        recipients = list(proposal.recipients.all())
+        first_rec = next((r.name.strip() for r in recipients if (r.name or '').strip()), '')
+        if first_rec:
+            target_name = first_rec
+        elif proposal.client_id and (proposal.client.name or '').strip():
+            target_name = proposal.client.name.strip()
+        else:
+            target_name = ''
+
+    head = f'{doc_label} {target_name}'.strip() if target_name else doc_label
+    parts = [head]
+    title = (proposal.title or '').strip()
+    ref = (proposal.reference_code or '').strip()
+    if title:
+        parts.append(title)
+    if ref:
+        parts.append(ref)
+
+    raw_stem = ' - '.join(parts)
+    safe_stem = re.sub(r'[\\/:*?"<>|\r\n]+', ' ', raw_stem)
+    safe_stem = re.sub(r'\s+', ' ', safe_stem).strip(' .') or doc_label
+    ext_clean = extension.lstrip('.')
+    full_name = f'{safe_stem}.{ext_clean}'
+
+    ascii_name = unicodedata.normalize('NFKD', full_name).encode('ascii', 'ignore').decode('ascii')
+    ascii_name = ascii_name.replace('"', '').strip() or f'documento.{ext_clean}'
+    utf8_name = quote(full_name)
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{utf8_name}'
 
 
 def build_variable_context(proposal, company):
@@ -694,26 +786,17 @@ def _generate_pure_pdf_bytes(proposal, company):
         y -= 4
 
     scenarios = get_proposal_option_scenarios(proposal)
+    inst_plain, cash_plain = format_simplified_payment_lines(proposal, html=False, has_variations=bool(scenarios))
     draw_line('CONDIÇÃO DE PAGAMENTO', bold=True, size=10)
     if scenarios:
         draw_line('1. VALOR DA PROPOSTA:', bold=True, size=10)
         for sc in scenarios:
-            draw_line(f'{sc["heading_plain"]} {sc["formatted_total"]}.', bold=True, size=9.5, x=60)
-        draw_line('2. FORMA DE PAGAMENTO:', size=10)
-        draw_line('2.1 Parcelado:', x=60)
-        for sc in scenarios:
-            draw_wrapped(sc['entry_payment_plain'], size=9.5, x=70, max_chars=84)
-        draw_line('2.2 Pagamento à vista no ato do aceite:', x=60)
-        for sc in scenarios:
-            draw_line(f'{sc["heading_plain"]} {sc["formatted_cash"]}.', size=9.5, x=70)
+            draw_line(f'- {sc["heading_plain"]} {sc["formatted_total"]}.', bold=True, size=9.5, x=60)
     else:
         draw_line(f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', bold=True, size=10)
-        draw_line('2. FORMA DE PAGAMENTO:', size=10)
-        draw_line(
-            format_entry_payment_plain(proposal),
-            x=60,
-        )
-        draw_line(f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', x=60)
+    draw_line('2. FORMA DE PAGAMENTO:', size=10)
+    draw_line(inst_plain, x=60)
+    draw_line(cash_plain, x=60)
     draw_line(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
     draw_line(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
     draw_line(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
@@ -811,11 +894,43 @@ def _generate_pure_pdf_bytes(proposal, company):
     return buf.getvalue()
 
 
+def _register_pdf_fonts():
+    """Registers Calibri (matching print.css) when available, falling back to Helvetica."""
+    try:
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.pdfmetrics import registerFontFamily
+        from reportlab.pdfbase.ttfonts import TTFont
+
+        if 'Calibri' in pdfmetrics.getRegisteredFontNames():
+            return 'Calibri', 'Calibri-Bold'
+
+        fonts_dir = r'C:\Windows\Fonts'
+        regular_path = os.path.join(fonts_dir, 'calibri.ttf')
+        bold_path = os.path.join(fonts_dir, 'calibrib.ttf')
+        if os.path.exists(regular_path) and os.path.exists(bold_path):
+            pdfmetrics.registerFont(TTFont('Calibri', regular_path))
+            pdfmetrics.registerFont(TTFont('Calibri-Bold', bold_path))
+            italic_path = os.path.join(fonts_dir, 'calibrii.ttf')
+            bold_italic_path = os.path.join(fonts_dir, 'calibriz.ttf')
+            kwargs = {'normal': 'Calibri', 'bold': 'Calibri-Bold'}
+            if os.path.exists(italic_path):
+                pdfmetrics.registerFont(TTFont('Calibri-Italic', italic_path))
+                kwargs['italic'] = 'Calibri-Italic'
+            if os.path.exists(bold_italic_path):
+                pdfmetrics.registerFont(TTFont('Calibri-BoldItalic', bold_italic_path))
+                kwargs['boldItalic'] = 'Calibri-BoldItalic'
+            registerFontFamily('Calibri', **kwargs)
+            return 'Calibri', 'Calibri-Bold'
+    except Exception:
+        pass
+    return 'Helvetica', 'Helvetica-Bold'
+
+
 def generate_proposal_pdf(proposal, company):
     """Generates an A4 PDF matching the EBBEL technical/commercial proposal layout."""
     try:
         from reportlab.lib import colors
-        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_RIGHT
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.lib.units import mm
@@ -833,6 +948,7 @@ def generate_proposal_pdf(proposal, company):
     except ImportError:
         return _generate_pure_pdf_bytes(proposal, company)
 
+    font_regular, font_bold = _register_pdf_fonts()
     ref_header_text = f'Ref.: Proposta Técnica/Comercial. nº {proposal.reference_code}'
 
     class _NumberedCanvas(rl_canvas.Canvas):
@@ -856,14 +972,16 @@ def generate_proposal_pdf(proposal, company):
             page_w, page_h = A4
             y_pos = page_h - 11.5 * mm
             self.saveState()
-            self.setFont('Helvetica-Bold', 11)
+            self.setFillColor(colors.HexColor('#111111'))
+            self.setFont(font_bold, 11.5)
             self.drawString(10 * mm, y_pos, ref_header_text)
-            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 11)
-            self.setLineWidth(0.7)
-            self.line(10 * mm, y_pos - 1.5, 10 * mm + text_w, y_pos - 1.5)
+            text_w = self.stringWidth(ref_header_text, font_bold, 11.5)
+            self.setLineWidth(0.75)
+            self.line(10 * mm, y_pos - 1.6, 10 * mm + text_w, y_pos - 1.6)
 
             page_label = f'{self._pageNumber}-{page_count}'
-            self.setFont('Helvetica-Bold', 9.5)
+            self.setFillColor(colors.HexColor('#334155'))
+            self.setFont(font_bold, 9.5)
             self.drawRightString(page_w - 10 * mm, y_pos, page_label)
             self.restoreState()
 
@@ -873,7 +991,7 @@ def generate_proposal_pdf(proposal, company):
         pagesize=A4,
         leftMargin=10 * mm,
         rightMargin=10 * mm,
-        topMargin=17 * mm,
+        topMargin=16.5 * mm,
         bottomMargin=11 * mm,
         title=f'Proposta {proposal.reference_code}',
     )
@@ -882,20 +1000,28 @@ def generate_proposal_pdf(proposal, company):
     normal = ParagraphStyle(
         'PrumoNormal',
         parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=9.5,
-        leading=13.5,
+        fontName=font_regular,
+        fontSize=10,
+        leading=13.8,
+        textColor=colors.HexColor('#111111'),
+    )
+    justify_style = ParagraphStyle(
+        'PrumoJustify',
+        parent=normal,
+        alignment=TA_JUSTIFY,
+        spaceAfter=4,
     )
     intro_style = ParagraphStyle(
         'PrumoIntro',
-        parent=normal,
+        parent=justify_style,
         firstLineIndent=12.5 * mm,
     )
     notes_style = ParagraphStyle(
         'PrumoNotes',
         parent=normal,
         fontSize=9.5,
-        leading=9.5,
+        leading=10.2,
+        alignment=TA_JUSTIFY,
         spaceBefore=0,
         spaceAfter=1,
     )
@@ -904,12 +1030,18 @@ def generate_proposal_pdf(proposal, company):
         parent=normal,
         leftIndent=10,
         bulletIndent=0,
-        spaceAfter=2,
+        spaceAfter=2.5,
     )
     bold_style = ParagraphStyle(
         'PrumoBold',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
+    )
+    right_bold_style = ParagraphStyle(
+        'PrumoRightBold',
+        parent=bold_style,
+        fontSize=9.2,
+        alignment=TA_RIGHT,
     )
     center_bold_style = ParagraphStyle(
         'PrumoCenterBold',
@@ -922,35 +1054,47 @@ def generate_proposal_pdf(proposal, company):
         fontSize=10.5,
         textColor=colors.HexColor('#1e3a8a'),
     )
+    table_desc_style = ParagraphStyle(
+        'PrumoTableDesc',
+        parent=normal,
+        fontName=font_regular,
+        fontSize=9.2,
+        leading=11.6,
+    )
+    table_opt_label_style = ParagraphStyle(
+        'PrumoTableOptLabel',
+        parent=table_desc_style,
+    )
     payment_style = ParagraphStyle(
         'PrumoPayment',
         parent=normal,
-        leading=14.5,
+        leading=13.8,
         spaceBefore=2,
-        spaceAfter=5,
+        spaceAfter=3,
     )
     payment_sub_style = ParagraphStyle(
         'PrumoPaymentSub',
         parent=normal,
         leftIndent=14,
-        leading=14,
-        spaceBefore=1,
-        spaceAfter=4,
+        leading=13.8,
+        spaceBefore=0.5,
+        spaceAfter=3,
     )
     heading_style = ParagraphStyle(
         'PrumoHeading',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
         fontSize=10,
-        spaceBefore=8,
-        spaceAfter=4,
+        spaceBefore=7,
+        spaceAfter=3,
     )
     ref_style = ParagraphStyle(
         'PrumoRef',
         parent=normal,
-        fontName='Helvetica-Bold',
-        fontSize=12,
-        spaceAfter=8,
+        fontName=font_bold,
+        fontSize=11,
+        textColor=colors.HexColor('#1e3a8a'),
+        spaceAfter=6,
     )
 
     def safe_p(txt, style=normal):
@@ -1001,60 +1145,30 @@ def generate_proposal_pdf(proposal, company):
     if comp:
         scope_story.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
         for line in _split_lines(comp):
-            scope_story.append(safe_p(line))
+            scope_story.append(safe_p(line, justify_style))
         scope_story.append(Spacer(1, 5))
 
     scenarios = get_proposal_option_scenarios(proposal)
+    inst_html, cash_html = format_simplified_payment_lines(proposal, html=True, has_variations=bool(scenarios))
     scope_story.append(Paragraph('<u><b>CONDIÇÃO DE PAGAMENTO</b></u>', heading_style))
     if scenarios:
-        payment_opt_style = ParagraphStyle(
-            'PrumoPaymentOption',
-            parent=payment_sub_style,
-            leftIndent=22,
-            leading=13.5,
-            spaceBefore=1,
-            spaceAfter=4,
-        )
         scope_story.append(Paragraph('1. <u>VALOR DA PROPOSTA:</u>', payment_style))
         for sc in scenarios:
             scope_story.append(
                 Paragraph(
-                    f'{sc["heading_html"]} <b>{xml_escape(sc["formatted_total"])}</b>.',
+                    f'- {sc["heading_html"]} <b>{xml_escape(sc["formatted_total"])}</b>.',
                     payment_sub_style,
                 )
             )
         scope_story.append(Spacer(1, 0.5))
-        scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
-        scope_story.append(Paragraph('2.1 Parcelado:', payment_sub_style))
-        for sc in scenarios:
-            scope_story.append(Paragraph(sc['entry_payment_html'], payment_opt_style))
-        scope_story.append(Spacer(1, 0.5))
-        scope_story.append(Paragraph('2.2 Pagamento à vista no ato do aceite:', payment_sub_style))
-        for sc in scenarios:
-            scope_story.append(
-                Paragraph(
-                    f'{sc["heading_html"]} <b>{xml_escape(sc["formatted_cash"])}</b>.',
-                    payment_opt_style,
-                )
-            )
     else:
         scope_story.append(Paragraph(f'1. <u>VALOR DA PROPOSTA:</u> <b>{format_brl(proposal.total_value)}</b>.', payment_style))
-        scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
-        scope_story.append(
-            Paragraph(
-                format_entry_payment_html(proposal),
-                payment_sub_style,
-            )
-        )
-        scope_story.append(
-            Paragraph(
-                f'2.2 Pagamento à vista no ato do aceite no valor de <b>{format_brl(proposal.cash_value)}</b>.',
-                payment_sub_style,
-            )
-        )
+    scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
+    scope_story.append(Paragraph(inst_html, payment_sub_style))
+    scope_story.append(Paragraph(cash_html, payment_sub_style))
     scope_story.append(Paragraph(f'3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {xml_escape(format_material_deadline_text(proposal))}', payment_style))
     scope_story.append(Spacer(1, 0.5))
-    scope_story.append(Paragraph(f'4. <u>PRAZO DE INSTALAÇÃO/ENTREGA:</u> {xml_escape(format_installation_deadline_text(proposal))}', payment_style))
+    scope_story.append(Paragraph(f'4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {xml_escape(format_installation_deadline_text(proposal))}', payment_style))
     scope_story.append(Spacer(1, 0.5))
     scope_story.append(Paragraph(f'5. <u>VALIDADE DA PROPOSTA:</u> {proposal.validity_days} dias.', payment_style))
     scope_story.append(Spacer(1, 6))
@@ -1070,9 +1184,10 @@ def generate_proposal_pdf(proposal, company):
         obs_style = ParagraphStyle(
             'PrumoObservations',
             parent=normal,
-            fontName='Helvetica-Bold',
+            fontName=font_bold,
             fontSize=9.5,
-            leading=11.5,
+            leading=11.8,
+            alignment=TA_JUSTIFY,
             spaceBefore=0,
             spaceAfter=2,
         )
@@ -1080,7 +1195,7 @@ def generate_proposal_pdf(proposal, company):
         for line in _split_lines(observations):
             scope_story.append(safe_p(line.upper(), obs_style))
 
-    story.append(KeepInFrame(doc.width - 12, doc.height - 12, scope_story, mode='shrink', hAlign='LEFT', vAlign='TOP'))
+    story.append(KeepInFrame(doc.width, doc.height, scope_story, mode='shrink', hAlign='LEFT', vAlign='TOP'))
     story.append(PageBreak())
 
     tables = get_proposal_tables(proposal)
@@ -1102,10 +1217,10 @@ def generate_proposal_pdf(proposal, company):
                     format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
                     str(item.quantity),
                     format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                    safe_p(item.description),
+                    safe_p(item.description, table_desc_style),
                     format_brl(item.total_price),
                 ])
-            rows.append(['', '', '', '', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', bold_style)])
+            rows.append(['', '', '', '', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', right_bold_style)])
             col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
             table_style = [
                 ('SPAN', (0, 0), (-1, 0)),
@@ -1121,8 +1236,8 @@ def generate_proposal_pdf(proposal, company):
                 ['Item', 'Qtd', 'Descrição', 'Valor Total'],
             ]
             for item in items:
-                rows.append([str(item.order), str(item.quantity), safe_p(item.description), format_brl(item.total_price)])
-            rows.append(['', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', bold_style)])
+                rows.append([str(item.order), str(item.quantity), safe_p(item.description, table_desc_style), format_brl(item.total_price)])
+            rows.append(['', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', right_bold_style)])
             col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
             table_style = [
                 ('SPAN', (0, 0), (-1, 0)),
@@ -1137,12 +1252,15 @@ def generate_proposal_pdf(proposal, company):
         items_table.setStyle(TableStyle([
             *table_style,
             ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
-            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+            ('FONTNAME', (0, 1), (-1, -1), font_regular),
+            ('FONTNAME', (0, 1), (-1, 1), font_bold),
+            ('FONTSIZE', (0, 0), (-1, -1), 9.2),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, 0), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 4),
+            ('TOPPADDING', (0, 1), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
             ('LEFTPADDING', (0, 0), (-1, -1), 5),
             ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ]))
@@ -1155,19 +1273,19 @@ def generate_proposal_pdf(proposal, company):
         ]
         for sc in scenarios:
             opt_rows.append([
-                Paragraph(f'<b>Opção {sc["index"]}</b> — {xml_escape(sc["label"])}', normal),
-                Paragraph(f'<b>{xml_escape(sc["formatted_total"])}</b>', bold_style),
+                Paragraph(f'<b>Opção {sc["index"]}</b> — {xml_escape(sc["label"])}', table_opt_label_style),
+                Paragraph(f'<b>{xml_escape(sc["formatted_total"])}</b>', right_bold_style),
             ])
         opt_tbl = Table(opt_rows, colWidths=[150 * mm, 40 * mm])
         opt_tbl.setStyle(TableStyle([
             ('SPAN', (0, 0), (-1, 0)),
-            ('GRID', (0, 0), (-1, -1), 0.7, colors.black),
+            ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
             ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
             ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('TOPPADDING', (0, 0), (-1, -1), 6),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('TOPPADDING', (0, 0), (-1, -1), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
             ('RIGHTPADDING', (0, 0), (-1, -1), 6),
         ]))
@@ -1175,13 +1293,14 @@ def generate_proposal_pdf(proposal, company):
     elif multi:
         story.append(Spacer(1, 10))
         grand_tbl = Table(
-            [[Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)]],
+            [[Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', right_bold_style)]],
             colWidths=[150 * mm, 40 * mm],
         )
         grand_tbl.setStyle(TableStyle([
             ('GRID', (0, 0), (-1, -1), 0.7, colors.black),
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f1f5f9')),
             ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING', (0, 0), (-1, -1), 6),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
             ('LEFTPADDING', (0, 0), (-1, -1), 6),
@@ -1189,26 +1308,25 @@ def generate_proposal_pdf(proposal, company):
         ]))
         story.append(grand_tbl)
 
-    story.append(Spacer(1, 34))
+    story.append(Spacer(1, 42))
 
     sig_table = Table(
         [
-            [
-                Paragraph('____________________________', center_bold_style),
-                '',
-                Paragraph('____________________________', center_bold_style),
-            ],
             [
                 Paragraph('<b>CLIENTE</b>', center_bold_style),
                 '',
                 Paragraph(f'<b>{xml_escape(company.signature_label)}</b>', center_bold_style),
             ],
         ],
-        colWidths=[70 * mm, 50 * mm, 70 * mm],
+        colWidths=[62 * mm, 46 * mm, 62 * mm],
     )
     sig_table.setStyle(TableStyle([
+        ('LINEABOVE', (0, 0), (0, 0), 0.8, colors.black),
+        ('LINEABOVE', (2, 0), (2, 0), 0.8, colors.black),
         ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('TOPPADDING', (0, 0), (-1, -1), 5),
+        ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
     ]))
     story.append(sig_table)
 
@@ -1241,25 +1359,19 @@ def _generate_pure_docx_bytes(proposal, company):
                 paragraphs.append((line, False))
 
     scenarios = get_proposal_option_scenarios(proposal)
+    inst_plain, cash_plain = format_simplified_payment_lines(proposal, html=False, has_variations=bool(scenarios))
     paragraphs.append(('CONDIÇÃO DE PAGAMENTO', True))
     if scenarios:
         paragraphs.append(('1. VALOR DA PROPOSTA:', True))
         for sc in scenarios:
-            paragraphs.append((f'   {sc["heading_plain"]} {sc["formatted_total"]}.', True))
-        paragraphs.append(('2. FORMA DE PAGAMENTO:', False))
-        paragraphs.append(('   2.1 Parcelado:', False))
-        for sc in scenarios:
-            paragraphs.append((f'      {sc["entry_payment_plain"]}', False))
-        paragraphs.append(('   2.2 Pagamento à vista no ato do aceite:', False))
-        for sc in scenarios:
-            paragraphs.append((f'      {sc["heading_plain"]} {sc["formatted_cash"]}.', False))
+            paragraphs.append((f'   - {sc["heading_plain"]} {sc["formatted_total"]}.', True))
     else:
-        paragraphs.extend([
-            (f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True),
-            ('2. FORMA DE PAGAMENTO:', False),
-            (format_entry_payment_plain(proposal), False),
-            (f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', False),
-        ])
+        paragraphs.append((f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True))
+    paragraphs.extend([
+        ('2. FORMA DE PAGAMENTO:', False),
+        (f'   {inst_plain}', False),
+        (f'   {cash_plain}', False),
+    ])
     paragraphs.extend([
         (f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}', False),
         (f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}', False),
@@ -1545,68 +1657,96 @@ def generate_proposal_docx(proposal, company):
         p_val = add_pay_p('1. VALOR DA PROPOSTA:')
         for sc in scenarios:
             p_sc = add_pay_p(indent=6)
+            p_sc.add_run('- ')
             add_scenario_heading_runs(p_sc, sc)
             p_sc.add_run(f' {sc["formatted_total"]}.').bold = True
-
-        p_fp = add_pay_p('2. FORMA DE PAGAMENTO:')
-        p_fp.paragraph_format.space_before = Pt(1.5)
-        add_pay_p('2.1 Parcelado:', indent=6)
-        pct_val = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
-        installments = max(1, int(proposal.installments_count or 1))
-        pct_txt = format_decimal_ptbr(pct_val, 0)
-        is_half = pct_val == Decimal('50')
-        for sc in scenarios:
-            p_ep = add_pay_p(indent=10)
-            add_scenario_heading_runs(p_ep, sc)
-            if pct_val <= 0:
-                vez_word = 'vez' if installments == 1 else 'vezes'
-                p_ep.add_run(' Pagamento parcelado em ')
-                p_ep.add_run(str(installments)).bold = True
-                p_ep.add_run(f' {vez_word} no valor de ')
-                p_ep.add_run(sc['formatted_installment']).bold = True
-                p_ep.add_run('.')
-            else:
-                p_ep.add_run(' Entrada de ')
-                p_ep.add_run(f'{pct_txt}%').bold = True
-                p_ep.add_run(' no ato do aceite no valor de ')
-                p_ep.add_run(sc['formatted_entry']).bold = True
-                if installments > 1:
-                    if is_half:
-                        p_ep.add_run(' e restante dividido em ')
-                    else:
-                        p_ep.add_run(' e restante (')
-                        p_ep.add_run(sc['formatted_remaining']).bold = True
-                        p_ep.add_run(') dividido em ')
-                    p_ep.add_run(f'{installments}x').bold = True
-                    p_ep.add_run(' de ')
-                    p_ep.add_run(sc['formatted_installment']).bold = True
-                    p_ep.add_run('.')
-                elif is_half:
-                    p_ep.add_run(' e restante na entrega.')
-                else:
-                    p_ep.add_run(' e restante (')
-                    p_ep.add_run(sc['formatted_remaining']).bold = True
-                    p_ep.add_run(') na entrega.')
-        p_av = add_pay_p('2.2 Pagamento à vista no ato do aceite:', indent=6)
-        p_av.paragraph_format.space_before = Pt(1.5)
-        for sc in scenarios:
-            p_c = add_pay_p(indent=10)
-            add_scenario_heading_runs(p_c, sc)
-            p_c.add_run(f' {sc["formatted_cash"]}.').bold = True
     else:
         p_val = add_pay_p()
         p_val.add_run('1. VALOR DA PROPOSTA: ')
         p_val.add_run(f'{format_brl(proposal.total_value)}.').bold = True
 
-        add_pay_p('2. FORMA DE PAGAMENTO:')
-        add_pay_p(
-            format_entry_payment_plain(proposal),
-            indent=6,
-        )
-        add_pay_p(
-            f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.',
-            indent=6,
-        )
+    p_fp = add_pay_p('2. FORMA DE PAGAMENTO:')
+    if scenarios:
+        p_fp.paragraph_format.space_before = Pt(1.5)
+    pct_val = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
+    installments = max(1, int(proposal.installments_count or 1))
+    disc_val = proposal.cash_discount_percent if proposal.cash_discount_percent is not None else Decimal('5')
+    pct_txt = format_decimal_ptbr(pct_val, 0)
+    disc_txt = format_decimal_ptbr(disc_val, 0)
+
+    p_inst_line = add_pay_p(indent=6)
+    if scenarios:
+        if pct_val <= 0:
+            vez_word = 'vez' if installments == 1 else 'vezes'
+            p_inst_line.add_run('- Pagamento parcelado em ')
+            p_inst_line.add_run(str(installments)).bold = True
+            p_inst_line.add_run(f' {vez_word}.')
+        elif installments > 1:
+            p_inst_line.add_run('- Entrada de ')
+            p_inst_line.add_run(f'{pct_txt}%').bold = True
+            p_inst_line.add_run(' e restante em ')
+            p_inst_line.add_run(str(installments)).bold = True
+            p_inst_line.add_run(' parcelas.')
+        else:
+            p_inst_line.add_run('- Entrada de ')
+            p_inst_line.add_run(f'{pct_txt}%').bold = True
+            p_inst_line.add_run(' e restante na entrega.')
+
+        p_cash_line = add_pay_p(indent=6)
+        if disc_val > 0:
+            p_cash_line.add_run('- Pagamento à vista no ato do aceite com ')
+            p_cash_line.add_run(f'{disc_txt}%').bold = True
+            p_cash_line.add_run(' de desconto.')
+        else:
+            p_cash_line.add_run('- Pagamento à vista no ato do aceite.')
+    else:
+        entry_str = format_brl(proposal.entry_value)
+        rem_str = format_brl(proposal.remaining_value)
+        inst_str = format_brl(proposal.installment_value)
+        cash_str = format_brl(proposal.cash_value)
+        if pct_val <= 0:
+            vez_word = 'vez' if installments == 1 else 'vezes'
+            p_inst_line.add_run('- Pagamento parcelado em ')
+            p_inst_line.add_run(str(installments)).bold = True
+            p_inst_line.add_run(f' {vez_word} de ')
+            p_inst_line.add_run(inst_str).bold = True
+            p_inst_line.add_run('.')
+        elif installments > 1:
+            p_inst_line.add_run('- Entrada de ')
+            p_inst_line.add_run(f'{pct_txt}%').bold = True
+            p_inst_line.add_run(' (')
+            p_inst_line.add_run(entry_str).bold = True
+            p_inst_line.add_run(') e restante em ')
+            p_inst_line.add_run(str(installments)).bold = True
+            p_inst_line.add_run(' parcelas de ')
+            p_inst_line.add_run(inst_str).bold = True
+            p_inst_line.add_run('.')
+        elif pct_val == Decimal('50'):
+            p_inst_line.add_run('- Entrada de ')
+            p_inst_line.add_run(f'{pct_txt}%').bold = True
+            p_inst_line.add_run(' (')
+            p_inst_line.add_run(entry_str).bold = True
+            p_inst_line.add_run(') e restante na entrega.')
+        else:
+            p_inst_line.add_run('- Entrada de ')
+            p_inst_line.add_run(f'{pct_txt}%').bold = True
+            p_inst_line.add_run(' (')
+            p_inst_line.add_run(entry_str).bold = True
+            p_inst_line.add_run(') e restante (')
+            p_inst_line.add_run(rem_str).bold = True
+            p_inst_line.add_run(') na entrega.')
+
+        p_cash_line = add_pay_p(indent=6)
+        if disc_val > 0:
+            p_cash_line.add_run('- Pagamento à vista no ato do aceite com ')
+            p_cash_line.add_run(f'{disc_txt}%').bold = True
+            p_cash_line.add_run(' de desconto: ')
+            p_cash_line.add_run(cash_str).bold = True
+            p_cash_line.add_run('.')
+        else:
+            p_cash_line.add_run('- Pagamento à vista no ato do aceite: ')
+            p_cash_line.add_run(cash_str).bold = True
+            p_cash_line.add_run('.')
     add_pay_p(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
     p_inst = add_pay_p(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
     p_inst.paragraph_format.space_before = Pt(1.5)
@@ -1874,7 +2014,7 @@ def generate_service_order_pdf(proposal, company):
     """Generates a continuous A4 Service Order PDF (no prices, no payment, no signature)."""
     try:
         from reportlab.lib import colors
-        from reportlab.lib.enums import TA_CENTER
+        from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY
         from reportlab.lib.pagesizes import A4
         from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
         from reportlab.lib.units import mm
@@ -1890,6 +2030,7 @@ def generate_service_order_pdf(proposal, company):
     except ImportError:
         return _generate_pure_service_order_pdf_bytes(proposal, company)
 
+    font_regular, font_bold = _register_pdf_fonts()
     ref_header_text = f'Ref.: Ordem de Serviço nº {proposal.reference_code}'
 
     class _OSNumberedCanvas(rl_canvas.Canvas):
@@ -1913,14 +2054,16 @@ def generate_service_order_pdf(proposal, company):
             page_w, page_h = A4
             y_pos = page_h - 11.5 * mm
             self.saveState()
-            self.setFont('Helvetica-Bold', 11)
+            self.setFillColor(colors.HexColor('#111111'))
+            self.setFont(font_bold, 11.5)
             self.drawString(10 * mm, y_pos, ref_header_text)
-            text_w = self.stringWidth(ref_header_text, 'Helvetica-Bold', 11)
-            self.setLineWidth(0.7)
-            self.line(10 * mm, y_pos - 1.5, 10 * mm + text_w, y_pos - 1.5)
+            text_w = self.stringWidth(ref_header_text, font_bold, 11.5)
+            self.setLineWidth(0.75)
+            self.line(10 * mm, y_pos - 1.6, 10 * mm + text_w, y_pos - 1.6)
 
             page_label = f'{self._pageNumber}-{page_count}'
-            self.setFont('Helvetica-Bold', 9.5)
+            self.setFillColor(colors.HexColor('#334155'))
+            self.setFont(font_bold, 9.5)
             self.drawRightString(page_w - 10 * mm, y_pos, page_label)
             self.restoreState()
 
@@ -1930,7 +2073,7 @@ def generate_service_order_pdf(proposal, company):
         pagesize=A4,
         leftMargin=10 * mm,
         rightMargin=10 * mm,
-        topMargin=17 * mm,
+        topMargin=16.5 * mm,
         bottomMargin=11 * mm,
         title=f'Ordem de Serviço {proposal.reference_code}',
     )
@@ -1939,13 +2082,20 @@ def generate_service_order_pdf(proposal, company):
     normal = ParagraphStyle(
         'PrumoOSNormal',
         parent=styles['Normal'],
-        fontName='Helvetica',
-        fontSize=9.5,
-        leading=13.0,
+        fontName=font_regular,
+        fontSize=10,
+        leading=13.6,
+        textColor=colors.HexColor('#111111'),
+    )
+    justify_style = ParagraphStyle(
+        'PrumoOSJustify',
+        parent=normal,
+        alignment=TA_JUSTIFY,
+        spaceAfter=4,
     )
     intro_style = ParagraphStyle(
         'PrumoOSIntro',
-        parent=normal,
+        parent=justify_style,
         firstLineIndent=12.5 * mm,
     )
     norm_bullet_style = ParagraphStyle(
@@ -1958,7 +2108,7 @@ def generate_service_order_pdf(proposal, company):
     bold_style = ParagraphStyle(
         'PrumoOSBold',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
     )
     center_banner_style = ParagraphStyle(
         'PrumoOSCenterBanner',
@@ -1967,10 +2117,17 @@ def generate_service_order_pdf(proposal, company):
         fontSize=10.5,
         textColor=colors.HexColor('#1e3a8a'),
     )
+    table_desc_style = ParagraphStyle(
+        'PrumoOSTableDesc',
+        parent=normal,
+        fontName=font_regular,
+        fontSize=9.2,
+        leading=11.6,
+    )
     heading_style = ParagraphStyle(
         'PrumoOSHeading',
         parent=normal,
-        fontName='Helvetica-Bold',
+        fontName=font_bold,
         fontSize=10,
         spaceBefore=7,
         spaceAfter=3,
@@ -1978,15 +2135,16 @@ def generate_service_order_pdf(proposal, company):
     ref_style = ParagraphStyle(
         'PrumoOSRef',
         parent=normal,
-        fontName='Helvetica-Bold',
-        fontSize=12,
-        spaceAfter=8,
+        fontName=font_bold,
+        fontSize=11,
+        textColor=colors.HexColor('#1e3a8a'),
+        spaceAfter=6,
     )
     meta_style = ParagraphStyle(
         'PrumoOSMeta',
         parent=normal,
-        fontSize=9.2,
-        leading=13.0,
+        fontSize=9.4,
+        leading=13.2,
         spaceBefore=1,
         spaceAfter=2,
     )
@@ -2038,7 +2196,7 @@ def generate_service_order_pdf(proposal, company):
     if comp:
         story.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
         for line in _split_lines(comp):
-            story.append(safe_p(line))
+            story.append(safe_p(line, justify_style))
         story.append(Spacer(1, 5))
 
     meta_rows = [[
@@ -2077,7 +2235,7 @@ def generate_service_order_pdf(proposal, company):
                     format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
                     str(item.quantity),
                     format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                    safe_p(item.description),
+                    safe_p(item.description, table_desc_style),
                     '',
                 ])
             col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
@@ -2092,7 +2250,7 @@ def generate_service_order_pdf(proposal, company):
                 ['Item', 'Qtd', 'Descrição', 'OBS'],
             ]
             for item in items:
-                rows.append([str(item.order), str(item.quantity), safe_p(item.description), ''])
+                rows.append([str(item.order), str(item.quantity), safe_p(item.description, table_desc_style), ''])
             col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
             table_style = [
                 ('SPAN', (0, 0), (-1, 0)),
@@ -2104,12 +2262,15 @@ def generate_service_order_pdf(proposal, company):
         items_table.setStyle(TableStyle([
             *table_style,
             ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
-            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+            ('FONTNAME', (0, 1), (-1, -1), font_regular),
+            ('FONTNAME', (0, 1), (-1, 1), font_bold),
+            ('FONTSIZE', (0, 0), (-1, -1), 9.2),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
-            ('TOPPADDING', (0, 0), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('TOPPADDING', (0, 0), (-1, 0), 4),
+            ('BOTTOMPADDING', (0, 0), (-1, 0), 4),
+            ('TOPPADDING', (0, 1), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
             ('LEFTPADDING', (0, 0), (-1, -1), 5),
             ('RIGHTPADDING', (0, 0), (-1, -1), 5),
         ]))

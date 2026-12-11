@@ -30,12 +30,14 @@ from .models import (
     ProposalTable,
 )
 from .services import (
+    build_proposal_download_header,
     format_acceptance_date_br,
     format_brl,
     format_date_ptbr,
     format_decimal_ptbr,
     format_installation_deadline_text,
     format_material_deadline_text,
+    format_simplified_payment_lines,
     generate_proposal_docx,
     generate_proposal_pdf,
     generate_service_order_docx,
@@ -926,6 +928,12 @@ def proposal_preview(request, pk):
     tables = _format_preview_tables(proposal, include_prices=True)
     items = [item for tbl in tables for item in tbl['items']]
     remaining_percent = Decimal('100') - proposal.entry_percent
+    option_scenarios = get_proposal_option_scenarios(proposal)
+    simplified_installment_html, simplified_cash_html = format_simplified_payment_lines(
+        proposal,
+        html=True,
+        has_variations=bool(option_scenarios),
+    )
     return render(
         request,
         'proposals/proposal_preview.html',
@@ -963,7 +971,9 @@ def proposal_preview(request, pk):
             'remaining_percent_display': format_decimal_ptbr(remaining_percent, 0),
             'items': items,
             'tables': tables,
-            'option_scenarios': get_proposal_option_scenarios(proposal),
+            'option_scenarios': option_scenarios,
+            'simplified_installment_html': simplified_installment_html,
+            'simplified_cash_html': simplified_cash_html,
             'has_multiple_tables': len(tables) > 1,
         },
     )
@@ -976,7 +986,7 @@ def proposal_pdf(request, pk):
     company = CompanySettings.get_solo()
     pdf_bytes = generate_proposal_pdf(proposal, company)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
-    response['Content-Disposition'] = f'attachment; filename="proposta_{proposal.reference_code}.pdf"'
+    response['Content-Disposition'] = build_proposal_download_header(proposal, 'pdf', doc_label='Proposta')
     return response
 
 
@@ -990,7 +1000,7 @@ def proposal_docx(request, pk):
         docx_bytes,
         content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )
-    response['Content-Disposition'] = f'attachment; filename="proposta_{proposal.reference_code}.docx"'
+    response['Content-Disposition'] = build_proposal_download_header(proposal, 'docx', doc_label='Proposta')
     return response
 
 
@@ -1048,7 +1058,6 @@ def service_order_preview(request, pk):
             'installation_deadline_display': format_installation_deadline_text(proposal),
             'items': items,
             'tables': tables,
-            'option_scenarios': get_proposal_option_scenarios(proposal),
             'has_multiple_tables': len(tables) > 1,
         },
     )
@@ -1061,7 +1070,7 @@ def service_order_pdf(request, pk):
     company = CompanySettings.get_solo()
     pdf_bytes = generate_service_order_pdf(proposal, company)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
-    response['Content-Disposition'] = f'attachment; filename="ordem_servico_{proposal.reference_code}.pdf"'
+    response['Content-Disposition'] = build_proposal_download_header(proposal, 'pdf', doc_label='Ordem de Serviço')
     return response
 
 
@@ -1075,5 +1084,5 @@ def service_order_docx(request, pk):
         docx_bytes,
         content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     )
-    response['Content-Disposition'] = f'attachment; filename="ordem_servico_{proposal.reference_code}.docx"'
+    response['Content-Disposition'] = build_proposal_download_header(proposal, 'docx', doc_label='Ordem de Serviço')
     return response

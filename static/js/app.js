@@ -1,4 +1,86 @@
 (function () {
+  // Modais personalizados para substituir alert() e confirm() nativos
+  const PrumoModal = (() => {
+    const backdrop = document.getElementById('prumo-modal-backdrop');
+    const titleEl = document.getElementById('prumo-modal-title');
+    const messageEl = document.getElementById('prumo-modal-message');
+    const closeBtn = document.getElementById('prumo-modal-close');
+    const cancelBtn = document.getElementById('prumo-modal-cancel');
+    const confirmBtn = document.getElementById('prumo-modal-confirm');
+
+    let activeResolver = null;
+
+    function close(result) {
+      if (!backdrop) return;
+      backdrop.hidden = true;
+      backdrop.setAttribute('aria-hidden', 'true');
+      const resolver = activeResolver;
+      activeResolver = null;
+      if (resolver) resolver(result);
+    }
+
+    function open({ title, message, confirmLabel, cancelLabel, isAlert, isDanger }) {
+      if (!backdrop || !titleEl || !messageEl || !confirmBtn || !cancelBtn) {
+        return Promise.resolve(isAlert ? true : window.confirm(message));
+      }
+      if (activeResolver) close(false);
+
+      titleEl.textContent = title || (isAlert ? 'Aviso' : 'Confirmar ação');
+      messageEl.textContent = message || '';
+      confirmBtn.textContent = confirmLabel || (isAlert ? 'OK' : 'Confirmar');
+      confirmBtn.className = isDanger ? 'btn btn-danger' : 'btn btn-primary';
+      cancelBtn.textContent = cancelLabel || 'Cancelar';
+      cancelBtn.style.display = isAlert ? 'none' : '';
+
+      backdrop.hidden = false;
+      backdrop.setAttribute('aria-hidden', 'false');
+      setTimeout(() => confirmBtn.focus(), 10);
+
+      return new Promise((resolve) => {
+        activeResolver = resolve;
+      });
+    }
+
+    if (backdrop) {
+      closeBtn?.addEventListener('click', () => close(false));
+      cancelBtn?.addEventListener('click', () => close(false));
+      confirmBtn?.addEventListener('click', () => close(true));
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) close(false);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !backdrop.hidden) {
+          close(false);
+        }
+      });
+    }
+
+    return {
+      confirm: (opts) => open({ ...opts, isAlert: false }),
+      alert: (message, title = 'Aviso') => open({ title, message, confirmLabel: 'OK', isAlert: true }),
+    };
+  })();
+
+  document.addEventListener('submit', async function (e) {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const confirmMsg = form.dataset.confirm;
+    if (!confirmMsg || form.dataset.confirmBypass === '1') return;
+
+    e.preventDefault();
+    const accepted = await PrumoModal.confirm({
+      title: form.dataset.confirmTitle || 'Confirmar ação',
+      message: confirmMsg,
+      confirmLabel: form.dataset.confirmBtn || 'Confirmar',
+      cancelLabel: 'Cancelar',
+      isDanger: form.dataset.confirmDanger !== '0',
+    });
+    if (accepted) {
+      form.dataset.confirmBypass = '1';
+      form.submit();
+    }
+  });
+
   // Preview em tempo real na tela de configurações de tema
   const themeForm = document.getElementById('company-settings-form');
   if (themeForm) {
@@ -1125,11 +1207,11 @@
     });
     const data = await resp.json();
     if (!resp.ok) {
-      alert(data.error || 'Erro ao importar planilha.');
+      await PrumoModal.alert(data.error || 'Erro ao importar planilha.', 'Erro na importação');
       return;
     }
     if (!data.items || data.items.length === 0) {
-      alert('Nenhum item válido encontrado na planilha ou texto colado.');
+      await PrumoModal.alert('Nenhum item válido encontrado na planilha ou texto colado.', 'Aviso');
       return;
     }
     applyImportedItems(data.items, targetCard);
@@ -1171,9 +1253,16 @@
         const tbody = card.querySelector('.proposal-items-body');
         const tKey = card.dataset.tableKey || 't1';
         if (tbody) {
-          tbody.appendChild(createProposalItemRow(tKey, tbody));
+          const newRow = createProposalItemRow(tKey, tbody);
+          tbody.appendChild(newRow);
           toggleCardDimensionColumns(card);
           recalculateProposal();
+          newRow.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          const dimsVisible = card.querySelector('.table-dims-toggle')?.checked ?? true;
+          const focusEl = dimsVisible
+            ? newRow.querySelector('[name="item_width[]"]')
+            : newRow.querySelector('[name="item_desc[]"]');
+          focusEl?.focus();
         }
         return;
       }

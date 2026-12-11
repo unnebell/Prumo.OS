@@ -10,7 +10,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>{% block title %}Prumo.OS — Propostas Técnicas e Comerciais{% endblock %}</title>
   <link rel="icon" type="image/png" href="{% static 'img/prumo_logo.png' %}">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261211d">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20261211f">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -112,8 +112,22 @@
     </div>
   </div>
 
+  <div id="prumo-modal-backdrop" class="prumo-modal-backdrop no-print" hidden aria-hidden="true">
+    <div class="prumo-modal" role="dialog" aria-modal="true" aria-labelledby="prumo-modal-title">
+      <div class="prumo-modal-header">
+        <h3 id="prumo-modal-title" class="prumo-modal-title">Confirmar ação</h3>
+        <button type="button" id="prumo-modal-close" class="prumo-modal-close" aria-label="Fechar">×</button>
+      </div>
+      <p id="prumo-modal-message" class="prumo-modal-message"></p>
+      <div class="prumo-modal-actions">
+        <button type="button" id="prumo-modal-cancel" class="btn">Cancelar</button>
+        <button type="button" id="prumo-modal-confirm" class="btn btn-primary">Confirmar</button>
+      </div>
+    </div>
+  </div>
+
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script src="{% static 'js/app.js' %}?v=20261211e"></script>
+  <script src="{% static 'js/app.js' %}?v=20261211g"></script>
   {% block extra_js %}{% endblock %}
 </body>
 </html>

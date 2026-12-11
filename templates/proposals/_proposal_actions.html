@@ -27,7 +27,9 @@
   <form method="post"
         action="{% url 'proposals:delete' prop.pk %}"
         class="action-inline-form"
-        onsubmit="return confirm('Tem certeza que deseja excluir a proposta {{ prop.reference_code|escapejs }}? Esta ação não pode ser desfeita.');">
+        data-confirm="Tem certeza que deseja excluir a proposta {{ prop.reference_code }}? Esta ação não pode ser desfeita."
+        data-confirm-title="Excluir proposta"
+        data-confirm-btn="Excluir">
     {% csrf_token %}
     {% if next_url %}
       <input type="hidden" name="next" value="{{ next_url }}">

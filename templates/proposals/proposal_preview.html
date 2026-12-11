@@ -24,7 +24,9 @@
     </form>
     <form method="post"
           action="{% url 'proposals:delete' proposal.pk %}"
-          onsubmit="return confirm('Tem certeza que deseja excluir a proposta {{ proposal.reference_code|escapejs }}? Esta ação não pode ser desfeita.');">
+          data-confirm="Tem certeza que deseja excluir a proposta {{ proposal.reference_code }}? Esta ação não pode ser desfeita."
+          data-confirm-title="Excluir proposta"
+          data-confirm-btn="Excluir">
       {% csrf_token %}
       <button type="submit" class="btn btn-danger-ghost">Excluir</button>
     </form>
@@ -82,38 +84,15 @@
       <div class="a4-block a4-payment-item">1. <u>VALOR DA PROPOSTA:</u></div>
       {% for sc in option_scenarios %}
         <div class="a4-block a4-payment-sub">
-          {{ sc.heading_html|safe }} <strong>{{ sc.formatted_total }}.</strong>
-        </div>
-      {% endfor %}
-      <div class="a4-block a4-payment-item a4-payment-gap-before">2. <u>FORMA DE PAGAMENTO:</u></div>
-      <div class="a4-block a4-payment-sub">2.1 Parcelado:</div>
-      {% for sc in option_scenarios %}
-        <div class="a4-block a4-payment-sub a4-payment-option-line">{{ sc.entry_payment_html|safe }}</div>
-      {% endfor %}
-      <div class="a4-block a4-payment-sub a4-payment-gap-before">2.2 Pagamento à vista no ato do aceite:</div>
-      {% for sc in option_scenarios %}
-        <div class="a4-block a4-payment-sub a4-payment-option-line">
-          {{ sc.heading_html|safe }} <strong>{{ sc.formatted_cash }}.</strong>
+          - {{ sc.heading_html|safe }} <strong>{{ sc.formatted_total }}.</strong>
         </div>
       {% endfor %}
     {% else %}
       <div class="a4-block a4-payment-item">1. <u>VALOR DA PROPOSTA:</u> <strong>{{ formatted_total }}.</strong></div>
-      <div class="a4-block a4-payment-item">2. <u>FORMA DE PAGAMENTO:</u></div>
-      <div class="a4-block a4-payment-sub">
-        {% if entry_is_zero %}
-          2.1 Pagamento parcelado em <strong>{{ installments_count }}</strong> {% if installments_count == 1 %}vez{% else %}vezes{% endif %} no valor de <strong>{{ formatted_installment }}</strong>.
-        {% elif installments_count > 1 %}
-          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante{% if entry_percent_display != '50' %} (<strong>{{ formatted_remaining }}</strong>){% endif %} dividido em <strong>{{ installments_count }}x</strong> de <strong>{{ formatted_installment }}</strong>.
-        {% elif entry_percent_display == '50' %}
-          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante na entrega.
-        {% else %}
-          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) na entrega.
-        {% endif %}
-      </div>
-      <div class="a4-block a4-payment-sub">
-        2.2 Pagamento à vista no ato do aceite no valor de <strong>{{ formatted_cash }}.</strong>
-      </div>
     {% endif %}
+    <div class="a4-block a4-payment-item {% if option_scenarios %}a4-payment-gap-before{% endif %}">2. <u>FORMA DE PAGAMENTO:</u></div>
+    <div class="a4-block a4-payment-sub">{{ simplified_installment_html|safe }}</div>
+    <div class="a4-block a4-payment-sub">{{ simplified_cash_html|safe }}</div>
     <div class="a4-block a4-payment-item a4-payment-deadline-item">3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {{ material_deadline_display }}</div>
     <div class="a4-block a4-payment-item a4-payment-deadline-item">4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {{ installation_deadline_display }}</div>
     <div class="a4-block a4-payment-item a4-payment-deadline-item">5. <u>VALIDADE DA PROPOSTA:</u> {{ proposal.validity_days }} dias.</div>

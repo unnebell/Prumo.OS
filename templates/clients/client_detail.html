@@ -16,7 +16,11 @@
   <div class="actions-row">
     <a href="{% url 'proposals:create' %}?client={{ client.pk }}" class="btn btn-primary">+ Nova Proposta para este Cliente</a>
     <a href="{% url 'clients:edit' client.pk %}" class="btn">Editar</a>
-    <form method="post" action="{% url 'clients:delete' client.pk %}" onsubmit="return confirm('Deseja excluir este cliente?');">
+    <form method="post"
+          action="{% url 'clients:delete' client.pk %}"
+          data-confirm="Deseja excluir o cliente {{ client.name }}?"
+          data-confirm-title="Excluir cliente"
+          data-confirm-btn="Excluir">
       {% csrf_token %}
       <button type="submit" class="btn btn-danger">Excluir</button>
     </form>
