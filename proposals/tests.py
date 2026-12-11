@@ -1,4 +1,5 @@
 import io
+import re
 import tempfile
 import zipfile
 from datetime import date
@@ -11,7 +12,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image as PILImage
 
-from clients.models import Client
+from clients.models import Client, ConstructionCompany, Enterprise
 from core.models import CompanySettings
 from proposals.forms import ProposalForm
 from proposals.models import (
@@ -56,7 +57,7 @@ class PrumoSystemTests(TestCase):
             important_notes=DEFAULT_IMPORTANT_NOTES,
             entry_percent=Decimal('50.00'),
             cash_discount_percent=Decimal('5.00'),
-            custom_cash_value=Decimal('7260.00'),
+            custom_cash_value=None,
             material_deadline_days=20,
             installation_deadline_days=15,
             validity_days=5,
@@ -88,9 +89,10 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(Client.objects.count(), 0)
         self.assertEqual(Proposal.objects.count(), 0)
         _, proposal = self._create_sample_proposal()
+        self.assertEqual(proposal.tables_total_value, Decimal('7650.00'))
         self.assertEqual(proposal.total_value, Decimal('7650.00'))
         self.assertEqual(proposal.entry_value, Decimal('3825.00'))
-        self.assertEqual(proposal.cash_value, Decimal('7260.00'))
+        self.assertEqual(proposal.cash_value, Decimal('7267.50'))
         items = list(proposal.items.all())
         self.assertEqual(items[0].area_m2, Decimal('2.66'))
         self.assertEqual(items[1].area_m2, Decimal('1.90'))
@@ -186,7 +188,6 @@ class PrumoSystemTests(TestCase):
         self.assertNotContains(resp_get, 'intro-modality-selected')
         self.assertNotContains(resp_get, 'endverbatim')
         self.assertNotContains(resp_get, 'name="status"')
-        self.assertContains(resp_get, 'placeholder="Ex: Esquadrias"')
         self.assertContains(resp_get, 'name="client_name"')
         self.assertContains(resp_get, DEFAULT_COMPOSITION_TEXT)
         self.assertContains(resp_get, 'Sistema Versatik TecVidro')
@@ -194,7 +195,6 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_get, 'Ideia Glass Elegance')
         self.assertContains(resp_get, 'data-line-filter="box"')
         self.assertContains(resp_get, 'comp-tab-btn')
-        self.assertContains(resp_get, 'name="installments_count"')
         self.assertContains(resp_get, '9. A seguinte proposta fechada tem validade 12 meses')
 
         resp_prop = self.client.post(
@@ -227,13 +227,17 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(created_prop.items.first().area_m2, Decimal('8.00'))
         self.assertEqual(created_prop.items.first().price_per_m2, Decimal('625.00'))
 
-        resp_edit_m2 = self.client.get(reverse('proposals:edit', args=[created_prop.pk]))
+        resp_edit_m2 = self.client.get(reverse('proposals:tables_edit', args=[created_prop.pk]))
         self.assertContains(resp_edit_m2, 'Valor / m² (R$)')
         self.assertContains(resp_edit_m2, 'name="item_price_m2[]"')
+        self.assertContains(resp_edit_m2, 'placeholder="Ex: Esquadrias, Pele de Vidro..."')
         self.assertNotContains(resp_edit_m2, 'live-avg-m2-display')
         self.assertContains(resp_edit_m2, '625,00')
 
-        # Criação com cliente novo digitado diretamente e sem colunas de dimensões
+        resp_payment_step = self.client.get(reverse('proposals:payment_edit', args=[created_prop.pk]))
+        self.assertContains(resp_payment_step, 'name="installments_count"')
+
+        # Criação com cliente novo digitado diretamente e sem colunas de dimensões (via Etapa 2)
         resp_blank = self.client.post(
             reverse('proposals:create'),
             {
@@ -247,20 +251,26 @@ class PrumoSystemTests(TestCase):
                 'city': 'Ananindeua',
                 'issue_date': '2026-10-21',
                 'intro_text': 'Escopo livre para {{cliente_nome}}.',
-                'entry_percent': '50',
-                'cash_discount_percent': '5',
-                'material_deadline_days': '10',
-                'installation_deadline_days': '5',
-                'validity_days': '15',
-                'table_title': 'Serviços',
+            },
+        )
+        self.assertEqual(resp_blank.status_code, 302)
+        blank_prop = Proposal.objects.get(reference_code='ZERO_01')
+        resp_blank_tbl = self.client.post(
+            reverse('proposals:tables_edit', args=[blank_prop.pk]),
+            {
+                'table_key[]': ['t1'],
+                'table_title[]': ['Serviços'],
+                'table_role[]': ['main'],
+                'table_has_dims[]': ['0'],
+                'item_table_key[]': ['t1'],
                 'item_order[]': ['1'],
                 'item_qty[]': ['1'],
                 'item_desc[]': ['Projeto técnico'],
                 'item_price[]': ['1200,00'],
             },
         )
-        self.assertEqual(resp_blank.status_code, 302)
-        blank_prop = Proposal.objects.get(reference_code='ZERO_01')
+        self.assertEqual(resp_blank_tbl.status_code, 302)
+        blank_prop.refresh_from_db()
         self.assertFalse(blank_prop.has_dimensions_columns)
         self.assertEqual(blank_prop.client.name, 'Cliente Novo Digitado')
         self.assertEqual(blank_prop.client.building_or_reference, 'Edifício Central')
@@ -337,8 +347,14 @@ class PrumoSystemTests(TestCase):
                 self.assertContains(resp_preview, 'data-ref-code="260K_26"')
                 self.assertContains(resp_preview, cfg.logo.url)
                 self.assertContains(resp_preview, 'R$ 7.650,00')
-                self.assertContains(resp_preview, 'e restante (<strong>R$ 3.825,00</strong>) na entrega.')
-                self.assertNotContains(resp_preview, 'restante (50%) na entrega.')
+                self.assertContains(
+                    resp_preview,
+                    '- Entrada de <b>50%</b> (<b>R$ 3.825,00</b>) e restante na entrega.',
+                )
+                self.assertContains(
+                    resp_preview,
+                    '- Pagamento à vista no ato do aceite com <b>5%</b> de desconto: <b>R$ 7.267,50</b>.',
+                )
                 self.assertContains(resp_preview, '20 dias úteis após o aceite.')
                 self.assertContains(
                     resp_preview,
@@ -360,8 +376,9 @@ class PrumoSystemTests(TestCase):
                     self.assertIn('word/document.xml', names)
                     self.assertTrue(any(n.startswith('word/media/') for n in names))
                     xml_content = zf.read('word/document.xml').decode('utf-8')
+                    xml_plain = re.sub(r'<[^>]+>', '', xml_content)
                     self.assertIn('COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:', xml_content)
-                    self.assertIn('e restante (R$ 3.825,00) na entrega.', xml_content)
+                    self.assertIn('- Entrada de 50% (R$ 3.825,00) e restante na entrega.', xml_plain)
                     self.assertIn('IGOR FLORENZANO', xml_content)
                     self.assertIn(
                         '15 dias úteis após recebimento de material, de acordo com o cronograma da obra e vãos prontos.',
@@ -401,29 +418,31 @@ class PrumoSystemTests(TestCase):
         self.assertEqual(proposal.installment_value, Decimal('1785.00'))
 
         resp_inst = self.client.get(reverse('proposals:preview', args=[proposal.pk]))
-        self.assertContains(resp_inst, 'dividido em')
-        self.assertContains(resp_inst, '3x')
-        self.assertContains(resp_inst, 'R$ 1.785,00')
+        self.assertContains(
+            resp_inst,
+            '- Entrada de <b>30%</b> (<b>R$ 2.295,00</b>) e restante em <b>3</b> parcelas de <b>R$ 1.785,00</b>.',
+        )
 
         resp_inst_docx = self.client.get(reverse('proposals:docx', args=[proposal.pk]))
         with zipfile.ZipFile(io.BytesIO(resp_inst_docx.content)) as zf:
-            xml_inst = zf.read('word/document.xml').decode('utf-8')
-            self.assertIn('3x de R$ 1.785,00', xml_inst)
+            xml_inst = re.sub(r'<[^>]+>', '', zf.read('word/document.xml').decode('utf-8'))
+            self.assertIn('3 parcelas de R$ 1.785,00.', xml_inst)
 
-        # Entrada 0% com 4 parcelas -> Pagamento parcelado em 4 vezes no valor de R$ ...
+        # Entrada 0% com 4 parcelas -> Pagamento parcelado em 4 vezes de R$ ...
         proposal.entry_percent = Decimal('0.00')
         proposal.installments_count = 4
         proposal.save()
         self.assertEqual(proposal.installment_value, Decimal('1912.50'))
         resp_zero = self.client.get(reverse('proposals:preview', args=[proposal.pk]))
-        self.assertContains(resp_zero, 'Pagamento parcelado em')
-        self.assertContains(resp_zero, 'vezes no valor de')
-        self.assertContains(resp_zero, 'R$ 1.912,50')
+        self.assertContains(
+            resp_zero,
+            '- Pagamento parcelado em <b>4</b> vezes de <b>R$ 1.912,50</b>.',
+        )
 
         resp_zero_docx = self.client.get(reverse('proposals:docx', args=[proposal.pk]))
         with zipfile.ZipFile(io.BytesIO(resp_zero_docx.content)) as zf:
-            xml_zero = zf.read('word/document.xml').decode('utf-8')
-            self.assertIn('Pagamento parcelado em 4 vezes no valor de R$ 1.912,50', xml_zero)
+            xml_zero = re.sub(r'<[^>]+>', '', zf.read('word/document.xml').decode('utf-8'))
+            self.assertIn('Pagamento parcelado em 4 vezes de R$ 1.912,50.', xml_zero)
 
         # Listagens e dashboard formatados com separador de milhar
         resp_list = self.client.get(reverse('proposals:list'))
@@ -512,7 +531,7 @@ class PrumoSystemTests(TestCase):
         proposal.entry_percent = Decimal('17.00')
         proposal.cash_discount_percent = Decimal('2.00')
         proposal.save()
-        resp_edit = self.client.get(reverse('proposals:edit', args=[proposal.pk]))
+        resp_edit = self.client.get(reverse('proposals:payment_edit', args=[proposal.pk]))
         self.assertContains(resp_edit, 'value="17"')
         self.assertContains(resp_edit, 'step="1"')
         self.assertContains(resp_edit, 'data-integer-only="1"')
@@ -669,7 +688,9 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_login_page, 'Usuário não encontrado')
         self.assertContains(resp_login_page, 'login-users-map')
         self.assertContains(resp_login_page, 'login-user-preview')
-        self.assertContains(resp_login_page, '"01": "Marcilene"')
+        self.assertContains(resp_login_page, '"00": "admin"')
+        self.assertContains(resp_login_page, '"01": "Silvio"')
+        self.assertContains(resp_login_page, '"02": "Marcilene"')
 
         resp_missing_user = self.client.post(
             reverse('core:login'),
@@ -677,11 +698,12 @@ class PrumoSystemTests(TestCase):
         )
         self.assertContains(resp_missing_user, 'ID ou usuário não encontrado.')
 
-        # Os 4 usuários fixos conseguem acessar por ID e por usuário
+        # Os usuários fixos conseguem acessar por ID e por usuário
         for identifier, password in [
-            ('00', '@Silvio2026'),
+            ('00', '@Admin2026'),
+            ('01', '@Silvio2026'),
             ('Marcilene', '@Marcilene2026'),
-            ('02', '@Kauã2026'),
+            ('03', '@Kauã2026'),
             ('Solange', '@Solange2026'),
         ]:
             resp_login = self.client.post(
@@ -691,21 +713,48 @@ class PrumoSystemTests(TestCase):
             self.assertRedirects(resp_login, reverse('core:dashboard'))
             self.client.post(reverse('core:logout'))
 
-        # Adicionar novo usuário pela tela /usuarios/
+        # Usuário comum não cria usuários; apenas o admin (00 - admin) cria, edita e exclui
         silvio = User.objects.get(username='Silvio')
         self.client.force_login(silvio)
+        self.client.post(
+            reverse('core:users'),
+            {'code': '05', 'username': 'Visitante05', 'password': '@User2026'},
+        )
+        self.assertFalse(User.objects.filter(username='Visitante05').exists())
+
+        admin = User.objects.get(username='admin')
+        self.client.force_login(admin)
         resp_new_user = self.client.post(
             reverse('core:users'),
-            {'code': '04', 'username': 'Visitante04', 'password': '@User2026'},
+            {'code': '05', 'username': 'Visitante05', 'password': '@User2026'},
         )
         self.assertRedirects(resp_new_user, reverse('core:users'))
+        visitante = User.objects.get(username='Visitante05')
         self.client.post(reverse('core:logout'))
 
         resp_new_login = self.client.post(
             reverse('core:login'),
-            {'identifier': '04', 'password': '@User2026'},
+            {'identifier': '05', 'password': '@User2026'},
         )
         self.assertRedirects(resp_new_login, reverse('core:dashboard'))
+
+        # Admin edita e exclui o usuário criado (Silvio não consegue excluir)
+        self.client.force_login(silvio)
+        self.client.post(reverse('core:user_delete', args=[visitante.pk]))
+        self.assertTrue(User.objects.filter(pk=visitante.pk).exists())
+
+        self.client.force_login(admin)
+        resp_edit_user = self.client.post(
+            reverse('core:user_edit', args=[visitante.pk]),
+            {'code': '05', 'username': 'Visitante05Editado', 'is_active': 'on'},
+        )
+        self.assertRedirects(resp_edit_user, reverse('core:users'))
+        visitante.refresh_from_db()
+        self.assertEqual(visitante.username, 'Visitante05Editado')
+
+        resp_del_user = self.client.post(reverse('core:user_delete', args=[visitante.pk]))
+        self.assertRedirects(resp_del_user, reverse('core:users'))
+        self.assertFalse(User.objects.filter(pk=visitante.pk).exists())
 
         # Separação por usuário criador e logs de criação, atualização, duplicação e exclusão
         self.client.force_login(silvio)
@@ -740,7 +789,7 @@ class PrumoSystemTests(TestCase):
         # Filtro por usuário criador na lista de propostas
         resp_filter = self.client.get(reverse('proposals:list'), {'user': str(silvio.pk)})
         self.assertContains(resp_filter, 'LOG_01')
-        self.assertContains(resp_filter, '00 - Silvio')
+        self.assertContains(resp_filter, '01 - Silvio')
 
         # Kauã atualiza a proposta
         kaua = User.objects.get(username='Kauã')
@@ -788,16 +837,26 @@ class PrumoSystemTests(TestCase):
         actions_by_user = list(
             ProposalLog.objects.order_by('id').values_list('action', 'user_label', 'proposal_reference')
         )
-        self.assertIn(('created', '00 - Silvio', 'LOG_01'), actions_by_user)
-        self.assertIn(('updated', '02 - Kauã', 'LOG_01'), actions_by_user)
-        self.assertTrue(any(a == 'duplicated' and u == '01 - Marcilene' for a, u, _ in actions_by_user))
-        self.assertIn(('deleted', '03 - Solange', 'LOG_01'), actions_by_user)
+        self.assertIn(('created', '01 - Silvio', 'LOG_01'), actions_by_user)
+        self.assertIn(('updated', '03 - Kauã', 'LOG_01'), actions_by_user)
+        self.assertTrue(any(a == 'duplicated' and u == '02 - Marcilene' for a, u, _ in actions_by_user))
+        self.assertIn(('deleted', '04 - Solange', 'LOG_01'), actions_by_user)
 
         resp_logs = self.client.get(reverse('proposals:logs'))
         self.assertEqual(resp_logs.status_code, 200)
-        self.assertContains(resp_logs, '00 - Silvio')
-        self.assertContains(resp_logs, '02 - Kauã')
-        self.assertContains(resp_logs, '03 - Solange')
+        self.assertContains(resp_logs, '01 - Silvio')
+        self.assertContains(resp_logs, '03 - Kauã')
+        self.assertContains(resp_logs, '04 - Solange')
+
+        # Usuário comum não limpa logs; apenas admin limpa tudo
+        self.client.force_login(silvio)
+        self.client.post(reverse('proposals:logs_clear'))
+        self.assertGreater(ProposalLog.objects.count(), 0)
+
+        self.client.force_login(admin)
+        resp_clear = self.client.post(reverse('proposals:logs_clear'))
+        self.assertRedirects(resp_clear, reverse('proposals:logs'))
+        self.assertEqual(ProposalLog.objects.count(), 0)
 
     def test_multiple_recipients_prefixes_and_optional_contacts(self):
         resp_form = self.client.get(reverse('proposals:create'))
@@ -808,7 +867,6 @@ class PrumoSystemTests(TestCase):
         self.assertContains(resp_form, 'Solicitante responsável')
         self.assertContains(resp_form, 'Telefone e e-mail são opcionais, se ficarem em branco, não aparecem na proposta.')
         self.assertContains(resp_form, 'id="recipients-validation-alert"')
-        self.assertContains(resp_form, 'type="number" class="input-inline" name="item_qty[]"')
         self.assertContains(resp_form, 'name="responsible_company_name"')
         self.assertContains(resp_form, 'name="responsible_company_cnpj"')
         self.assertContains(resp_form, 'name="recipient_prefix[]"')
@@ -859,6 +917,8 @@ class PrumoSystemTests(TestCase):
         )
         self.assertEqual(resp_create.status_code, 302)
         prop = Proposal.objects.get(reference_code='MULTI_01')
+        resp_tables = self.client.get(reverse('proposals:tables_edit', args=[prop.pk]))
+        self.assertContains(resp_tables, 'name="item_qty[]"')
         self.assertEqual(prop.recipients.count(), 5)
         self.assertEqual(prop.client.name, 'João Silva')
         self.assertEqual(prop.client.phone, '(91) 99999-1111')
@@ -1049,3 +1109,124 @@ class PrumoSystemTests(TestCase):
         resp_logs_user = self.client.get(reverse('proposals:logs'), {'user': str(silvio.pk)})
         self.assertContains(resp_logs_user, 'PROP_USR_02')
         self.assertNotContains(resp_logs_user, 'PROP_CLI_01')
+
+    def test_manual_value_priority_discount_row_and_zero_cash_discount(self):
+        _, proposal = self._create_sample_proposal()
+        proposal.custom_cash_value = Decimal('7000.00')
+        proposal.entry_percent = Decimal('50.00')
+        proposal.cash_discount_percent = Decimal('5.00')
+        proposal.save()
+
+        self.assertEqual(proposal.tables_total_value, Decimal('7650.00'))
+        self.assertEqual(proposal.total_value, Decimal('7000.00'))
+        self.assertEqual(proposal.entry_value, Decimal('3500.00'))
+        self.assertEqual(proposal.cash_value, Decimal('6650.00'))
+
+        resp_preview = self.client.get(reverse('proposals:preview', args=[proposal.pk]))
+        self.assertEqual(resp_preview.status_code, 200)
+        self.assertContains(resp_preview, 'Total com desconto')
+        self.assertContains(resp_preview, 'R$ 7.000,00')
+
+        resp_pdf = self.client.get(reverse('proposals:pdf', args=[proposal.pk]))
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertTrue(resp_pdf.content.startswith(b'%PDF'))
+
+        resp_docx = self.client.get(reverse('proposals:docx', args=[proposal.pk]))
+        self.assertEqual(resp_docx.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(resp_docx.content)) as zf:
+            xml_content = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('Total com desconto', xml_content)
+            self.assertIn('R$ 7.000,00', xml_content)
+
+        # Desconto à vista 0% oculta a linha de pagamento à vista
+        proposal.cash_discount_percent = Decimal('0.00')
+        proposal.save()
+        resp_zero_disc = self.client.get(reverse('proposals:preview', args=[proposal.pk]))
+        self.assertNotContains(resp_zero_disc, 'Pagamento à vista no ato do aceite')
+
+        resp_zero_docx = self.client.get(reverse('proposals:docx', args=[proposal.pk]))
+        with zipfile.ZipFile(io.BytesIO(resp_zero_docx.content)) as zf:
+            xml_zero_disc = zf.read('word/document.xml').decode('utf-8')
+            self.assertNotIn('Pagamento à vista no ato do aceite', xml_zero_disc)
+
+    def test_service_order_approval_observations_and_exports(self):
+        _, proposal = self._create_sample_proposal()
+        resp_approve = self.client.post(reverse('proposals:approve', args=[proposal.pk]))
+        self.assertRedirects(resp_approve, reverse('proposals:service_order_preview', args=[proposal.pk]))
+
+        proposal.refresh_from_db()
+        self.assertTrue(proposal.is_service_order)
+        self.assertEqual(proposal.status, 'approved')
+
+        # Proposta já aprovada redireciona edições para a visualização da OS
+        resp_edit_redirect = self.client.get(reverse('proposals:edit', args=[proposal.pk]))
+        self.assertRedirects(resp_edit_redirect, reverse('proposals:service_order_preview', args=[proposal.pk]))
+        resp_tables_redirect = self.client.get(reverse('proposals:tables_edit', args=[proposal.pk]))
+        self.assertRedirects(resp_tables_redirect, reverse('proposals:service_order_preview', args=[proposal.pk]))
+
+        # Atualiza observações da OS e valida preview, PDF e DOCX
+        resp_obs = self.client.post(
+            reverse('proposals:service_order_observations', args=[proposal.pk]),
+            {'service_order_observations': 'CONSULTAR MEDIDAS ANTES DE FABRICAR'},
+        )
+        self.assertRedirects(resp_obs, reverse('proposals:service_order_preview', args=[proposal.pk]))
+
+        resp_os_preview = self.client.get(reverse('proposals:service_order_preview', args=[proposal.pk]))
+        self.assertEqual(resp_os_preview.status_code, 200)
+        self.assertContains(resp_os_preview, 'OBSERVAÇÕES DA ORDEM DE SERVIÇO:')
+        self.assertContains(resp_os_preview, 'CONSULTAR MEDIDAS ANTES DE FABRICAR')
+        self.assertContains(resp_os_preview, '>OBS<')
+        self.assertNotContains(resp_os_preview, 'CONDIÇÃO DE PAGAMENTO')
+        self.assertNotContains(resp_os_preview, 'R$ 7.650,00')
+
+        resp_os_pdf = self.client.get(reverse('proposals:service_order_pdf', args=[proposal.pk]))
+        self.assertEqual(resp_os_pdf.status_code, 200)
+        self.assertEqual(resp_os_pdf['Content-Type'], 'application/pdf')
+        self.assertTrue(resp_os_pdf.content.startswith(b'%PDF'))
+
+        resp_os_docx = self.client.get(reverse('proposals:service_order_docx', args=[proposal.pk]))
+        self.assertEqual(resp_os_docx.status_code, 200)
+        self.assertIn('wordprocessingml.document', resp_os_docx['Content-Type'])
+        with zipfile.ZipFile(io.BytesIO(resp_os_docx.content)) as zf:
+            xml_os = zf.read('word/document.xml').decode('utf-8')
+            self.assertIn('CONSULTAR MEDIDAS ANTES DE FABRICAR', xml_os)
+            self.assertNotIn('CONDIÇÃO DE PAGAMENTO', xml_os)
+
+    def test_builders_and_enterprises_crud(self):
+        resp_builder = self.client.post(
+            reverse('builders:create'),
+            {
+                'name': 'Quadra Engenharia',
+                'cnpj': '11.222.333/0001-44',
+                'city': 'Belém',
+                'state': 'PA',
+            },
+        )
+        self.assertEqual(resp_builder.status_code, 302)
+        builder = ConstructionCompany.objects.get(name='Quadra Engenharia')
+
+        resp_ent = self.client.post(
+            reverse('builders:enterprise_create', args=[builder.pk]),
+            {
+                'name': 'Residencial Solaris',
+                'city': 'Belém',
+                'state': 'PA',
+            },
+        )
+        self.assertRedirects(resp_ent, reverse('builders:detail', args=[builder.pk]))
+        self.assertTrue(
+            Enterprise.objects.filter(construction_company=builder, name='Residencial Solaris').exists()
+        )
+
+        resp_builders_list = self.client.get(reverse('builders:list'))
+        self.assertEqual(resp_builders_list.status_code, 200)
+        self.assertContains(resp_builders_list, 'Quadra Engenharia')
+
+        resp_builder_detail = self.client.get(reverse('builders:detail', args=[builder.pk]))
+        self.assertEqual(resp_builder_detail.status_code, 200)
+        self.assertContains(resp_builder_detail, 'Quadra Engenharia')
+        self.assertContains(resp_builder_detail, 'Residencial Solaris')
+
+        resp_clients_list = self.client.get(reverse('clients:list'))
+        self.assertEqual(resp_clients_list.status_code, 200)
+        self.assertNotContains(resp_clients_list, 'Quadra Engenharia')
