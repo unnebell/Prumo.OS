@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 from clients.models import Client
 from core.models import CompanySettings, format_user_label
 
-from .forms import ProposalForm
+from .forms import ProposalDocumentationForm, ProposalForm, ProposalPaymentForm
 from .models import (
     COMPOSITION_PRESETS,
     DEFAULT_COMPOSITION_TEXT,
@@ -27,6 +27,7 @@ from .models import (
     ProposalItem,
     ProposalLog,
     ProposalRecipient,
+    ProposalTable,
 )
 from .services import (
     format_acceptance_date_br,
@@ -40,7 +41,9 @@ from .services import (
     generate_service_order_docx,
     generate_service_order_pdf,
     get_proposal_header_lines,
+    get_proposal_option_scenarios,
     get_proposal_recipient_lines,
+    get_proposal_tables,
     parse_spreadsheet_file,
     parse_spreadsheet_text,
     render_proposal_text,
@@ -129,6 +132,12 @@ def _next_duplicate_reference_code(source_ref):
 
 
 def _sync_proposal_items(proposal, request_post):
+    table_keys = request_post.getlist('table_key[]')
+    table_titles = request_post.getlist('table_title[]')
+    table_roles = request_post.getlist('table_role[]')
+    table_dims = request_post.getlist('table_has_dims[]')
+
+    item_table_keys = request_post.getlist('item_table_key[]')
     orders = request_post.getlist('item_order[]')
     widths = request_post.getlist('item_width[]')
     heights = request_post.getlist('item_height[]')
@@ -138,19 +147,58 @@ def _sync_proposal_items(proposal, request_post):
     prices_m2 = request_post.getlist('item_price_m2[]')
 
     proposal.items.all().delete()
+    proposal.tables.all().delete()
+
+    table_map = {}
+    default_table = None
+    if table_keys:
+        for t_idx, key in enumerate(table_keys):
+            t_title = (table_titles[t_idx] if t_idx < len(table_titles) else '').strip() or 'Esquadrias'
+            raw_role = (table_roles[t_idx] if t_idx < len(table_roles) else 'main').strip()
+            t_role = raw_role if raw_role in ('main', 'option') else 'main'
+            raw_dim = table_dims[t_idx] if t_idx < len(table_dims) else '1'
+            has_dims = str(raw_dim).strip().lower() in ('1', 'true', 'on', 'yes')
+            tbl_obj = ProposalTable.objects.create(
+                proposal=proposal,
+                order=t_idx + 1,
+                title=t_title[:120],
+                role=t_role,
+                has_dimensions_columns=has_dims,
+            )
+            table_map[str(key)] = tbl_obj
+            if default_table is None:
+                default_table = tbl_obj
+                Proposal.objects.filter(pk=proposal.pk).update(
+                    table_title=tbl_obj.title[:100],
+                    has_dimensions_columns=tbl_obj.has_dimensions_columns,
+                )
+    else:
+        default_table = ProposalTable.objects.create(
+            proposal=proposal,
+            order=1,
+            title=(proposal.table_title or 'Esquadrias')[:120],
+            has_dimensions_columns=bool(proposal.has_dimensions_columns),
+        )
+
     total_rows = max(len(descriptions), len(prices), len(prices_m2), len(quantities), 0)
-    seq = 1
+    seq_by_table = {}
     for idx in range(total_rows):
         desc = (descriptions[idx] if idx < len(descriptions) else '').strip()
         price = _parse_decimal(prices[idx] if idx < len(prices) else None)
         price_m2 = _parse_decimal(prices_m2[idx] if idx < len(prices_m2) else None)
         if not desc and price is None and price_m2 is None:
             continue
+
+        row_tkey = str(item_table_keys[idx]) if idx < len(item_table_keys) else ''
+        target_table = table_map.get(row_tkey, default_table)
+        t_id = target_table.pk if target_table else 0
+        next_seq = seq_by_table.get(t_id, 1)
+
         order_raw = orders[idx] if idx < len(orders) else ''
         try:
-            order = int(order_raw) if str(order_raw).strip() else seq
+            order = int(order_raw) if str(order_raw).strip() else next_seq
         except ValueError:
-            order = seq
+            order = next_seq
         try:
             qty = max(1, int(quantities[idx] if idx < len(quantities) and str(quantities[idx]).strip() else 1))
         except ValueError:
@@ -170,6 +218,7 @@ def _sync_proposal_items(proposal, request_post):
 
         ProposalItem.objects.create(
             proposal=proposal,
+            table=target_table,
             order=order,
             width=width,
             height=height,
@@ -177,7 +226,106 @@ def _sync_proposal_items(proposal, request_post):
             description=desc or 'Item da proposta',
             total_price=price if price is not None else Decimal('0.00'),
         )
-        seq += 1
+        seq_by_table[t_id] = next_seq + 1
+
+
+def _build_tables_context(proposal=None, request_post=None):
+    if request_post and 'table_key[]' in request_post:
+        table_keys = request_post.getlist('table_key[]')
+        table_titles = request_post.getlist('table_title[]')
+        table_roles = request_post.getlist('table_role[]')
+        table_dims = request_post.getlist('table_has_dims[]')
+        item_table_keys = request_post.getlist('item_table_key[]')
+        orders = request_post.getlist('item_order[]')
+        widths = request_post.getlist('item_width[]')
+        heights = request_post.getlist('item_height[]')
+        quantities = request_post.getlist('item_qty[]')
+        descriptions = request_post.getlist('item_desc[]')
+        prices = request_post.getlist('item_price[]')
+        prices_m2 = request_post.getlist('item_price_m2[]')
+
+        tables = []
+        by_key = {}
+        for idx, key in enumerate(table_keys):
+            raw_role = (table_roles[idx] if idx < len(table_roles) else 'main').strip()
+            entry = {
+                'key': str(key),
+                'title': (table_titles[idx] if idx < len(table_titles) else '').strip() or 'Esquadrias',
+                'role': raw_role if raw_role in ('main', 'option') else 'main',
+                'has_dimensions_columns': str(table_dims[idx] if idx < len(table_dims) else '1').strip() in ('1', 'true', 'on'),
+                'items': [],
+            }
+            tables.append(entry)
+            by_key[str(key)] = entry
+        if tables:
+            total_rows = max(len(descriptions), len(prices), len(quantities), 0)
+            for idx in range(total_rows):
+                tkey = str(item_table_keys[idx]) if idx < len(item_table_keys) else tables[0]['key']
+                target = by_key.get(tkey, tables[0])
+                target['items'].append({
+                    'order': orders[idx] if idx < len(orders) else len(target['items']) + 1,
+                    'width_str': widths[idx] if idx < len(widths) else '',
+                    'height_str': heights[idx] if idx < len(heights) else '',
+                    'quantity': quantities[idx] if idx < len(quantities) else '1',
+                    'area_str': '-',
+                    'description': descriptions[idx] if idx < len(descriptions) else '',
+                    'price_m2_str': prices_m2[idx] if idx < len(prices_m2) else '',
+                    'price_str': prices[idx] if idx < len(prices) else '',
+                })
+            return tables
+
+    if proposal is not None and proposal.pk:
+        db_tables = list(proposal.tables.prefetch_related('items').all())
+        if db_tables:
+            result = []
+            for tbl in db_tables:
+                result.append({
+                    'key': f't{tbl.pk}',
+                    'title': tbl.title,
+                    'role': tbl.role or 'main',
+                    'has_dimensions_columns': tbl.has_dimensions_columns,
+                    'items': [
+                        {
+                            'order': i.order,
+                            'width_str': format_decimal_ptbr(i.width, 3) if i.width is not None else '',
+                            'height_str': format_decimal_ptbr(i.height, 3) if i.height is not None else '',
+                            'quantity': i.quantity,
+                            'area_str': format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                            'description': i.description,
+                            'price_m2_str': format_decimal_ptbr(i.price_per_m2, 2) if i.price_per_m2 is not None else '',
+                            'price_str': format_decimal_ptbr(i.total_price, 2),
+                        }
+                        for i in tbl.items.all()
+                    ],
+                })
+            return result
+        return [{
+            'key': 't1',
+            'title': proposal.table_title or 'Esquadrias',
+            'role': 'main',
+            'has_dimensions_columns': proposal.has_dimensions_columns,
+            'items': [
+                {
+                    'order': i.order,
+                    'width_str': format_decimal_ptbr(i.width, 3) if i.width is not None else '',
+                    'height_str': format_decimal_ptbr(i.height, 3) if i.height is not None else '',
+                    'quantity': i.quantity,
+                    'area_str': format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                    'description': i.description,
+                    'price_m2_str': format_decimal_ptbr(i.price_per_m2, 2) if i.price_per_m2 is not None else '',
+                    'price_str': format_decimal_ptbr(i.total_price, 2),
+                }
+                for i in proposal.items.all()
+            ],
+        }]
+
+    return [{
+        'key': 't1',
+        'title': 'Esquadrias',
+        'role': 'main',
+        'has_dimensions_columns': True,
+        'items': [],
+    }]
 
 
 User = get_user_model()
@@ -203,7 +351,7 @@ def proposal_list(request):
     user_id = request.GET.get('user', '').strip()
     proposals = (
         Proposal.objects.select_related('client', 'created_by', 'created_by__profile', 'updated_by', 'updated_by__profile')
-        .prefetch_related('items')
+        .prefetch_related('items', 'tables__items')
         .all()
     )
     if query:
@@ -331,15 +479,15 @@ def _resolve_or_create_client(form, request_post):
     neighborhood = (form.cleaned_data.get('client_neighborhood') or '').strip()
     city = (form.cleaned_data.get('client_city') or '').strip()
     state = (form.cleaned_data.get('client_state') or '').strip().upper()
-    if building or not client.pk:
+    if 'client_building' in request_post or not client.pk:
         client.building_or_reference = building
-    if address or not client.pk:
+    if 'client_address' in request_post or not client.pk:
         client.address = address
-    if neighborhood or not client.pk:
+    if 'client_neighborhood' in request_post or not client.pk:
         client.neighborhood = neighborhood
-    if city or not client.pk:
+    if 'client_city' in request_post or not client.pk:
         client.city = city
-    if state or not client.pk:
+    if 'client_state' in request_post or not client.pk:
         client.state = state
     if first_recipient:
         if first_recipient['phone'] and (not client.pk or not client.phone):
@@ -359,7 +507,7 @@ def proposal_create(request):
     recipients_ctx = _default_recipient_rows()
 
     if request.method == 'POST':
-        form = ProposalForm(request.POST)
+        form = ProposalDocumentationForm(request.POST)
         if form.is_valid():
             with transaction.atomic():
                 proposal = form.save(commit=False)
@@ -369,10 +517,14 @@ def proposal_create(request):
                     proposal.updated_by = request.user
                 proposal.save()
                 _sync_proposal_recipients(proposal, request.POST)
-                _sync_proposal_items(proposal, request.POST)
+                if 'table_key[]' in request.POST or 'item_desc[]' in request.POST:
+                    _sync_proposal_items(proposal, request.POST)
                 _record_proposal_log(request, 'created', proposal=proposal)
-            messages.success(request, f'Proposta "{proposal.reference_code}" salva com sucesso.')
-            return redirect('proposals:preview', pk=proposal.pk)
+            messages.success(
+                request,
+                f'Documentação da proposta "{proposal.reference_code}" salva. Agora adicione os produtos e serviços.',
+            )
+            return redirect('proposals:tables_edit', pk=proposal.pk)
         posted_rows = _extract_recipients_from_post(request.POST, include_empty=True)
         if posted_rows:
             recipients_ctx = posted_rows
@@ -385,8 +537,6 @@ def proposal_create(request):
             'intro_text': DEFAULT_INTRO_TEXT,
             'technical_composition': DEFAULT_COMPOSITION_TEXT,
             'important_notes': DEFAULT_IMPORTANT_NOTES,
-            'table_title': 'Esquadrias',
-            'has_dimensions_columns': True,
         }
         client_id = request.GET.get('client')
         if client_id and client_id.isdigit():
@@ -406,7 +556,7 @@ def proposal_create(request):
                     'phone': c_obj.phone or '',
                     'email': c_obj.email or '',
                 }]
-        form = ProposalForm(initial=initial)
+        form = ProposalDocumentationForm(initial=initial)
 
     return render(
         request,
@@ -415,6 +565,9 @@ def proposal_create(request):
             'form': form,
             'is_edit': False,
             'items': [],
+            'editor_tables': _build_tables_context(
+                request_post=request.POST if request.method == 'POST' else None
+            ),
             'recipients': recipients_ctx,
             'norm_presets': NormPreset.objects.all(),
             'intro_modalities': INTRO_MODALITY_CHOICES,
@@ -426,7 +579,7 @@ def proposal_create(request):
 
 def proposal_edit(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('recipients'),
+        Proposal.objects.select_related('client').prefetch_related('recipients', 'tables__items', 'items'),
         pk=pk,
     )
     if proposal.is_service_order or proposal.status == 'approved':
@@ -436,7 +589,7 @@ def proposal_edit(request, pk):
         )
         return redirect('proposals:service_order_preview', pk=proposal.pk)
     if request.method == 'POST':
-        form = ProposalForm(request.POST, instance=proposal)
+        form = ProposalDocumentationForm(request.POST, instance=proposal)
         if form.is_valid():
             is_approving = request.POST.get('approve_proposal') == '1'
             with transaction.atomic():
@@ -451,7 +604,8 @@ def proposal_edit(request, pk):
                         proposal.acceptance_date = timezone.localdate()
                 proposal.save()
                 _sync_proposal_recipients(proposal, request.POST)
-                _sync_proposal_items(proposal, request.POST)
+                if 'table_key[]' in request.POST or 'item_desc[]' in request.POST:
+                    _sync_proposal_items(proposal, request.POST)
                 if is_approving:
                     _record_proposal_log(
                         request,
@@ -467,12 +621,19 @@ def proposal_edit(request, pk):
                     f'Proposta "{proposal.reference_code}" aprovada e convertida em Ordem de Serviço.',
                 )
                 return redirect('proposals:service_order_preview', pk=proposal.pk)
-            messages.success(request, f'Proposta "{proposal.reference_code}" atualizada.')
-            return redirect('proposals:preview', pk=proposal.pk)
+            after_save = request.POST.get('after_save', '')
+            if after_save == 'preview':
+                messages.success(request, f'Proposta "{proposal.reference_code}" atualizada.')
+                return redirect('proposals:preview', pk=proposal.pk)
+            if after_save == 'payment':
+                messages.success(request, f'Documentação da proposta "{proposal.reference_code}" salva.')
+                return redirect('proposals:payment_edit', pk=proposal.pk)
+            messages.success(request, f'Documentação da proposta "{proposal.reference_code}" salva.')
+            return redirect('proposals:tables_edit', pk=proposal.pk)
         posted_rows = _extract_recipients_from_post(request.POST, include_empty=True)
         recipients_ctx = posted_rows if posted_rows else _default_recipient_rows()
     else:
-        form = ProposalForm(instance=proposal)
+        form = ProposalDocumentationForm(instance=proposal)
         existing_recipients = list(proposal.recipients.all())
         if existing_recipients:
             recipients_ctx = [
@@ -502,11 +663,139 @@ def proposal_edit(request, pk):
             'proposal': proposal,
             'is_edit': True,
             'items': proposal.items.all(),
+            'editor_tables': _build_tables_context(
+                proposal=proposal,
+                request_post=request.POST if request.method == 'POST' else None,
+            ),
             'recipients': recipients_ctx,
             'norm_presets': NormPreset.objects.all(),
             'intro_modalities': INTRO_MODALITY_CHOICES,
             'composition_presets': COMPOSITION_PRESETS,
             'existing_clients': Client.objects.all(),
+        },
+    )
+
+
+def proposal_tables_edit(request, pk):
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('tables__items', 'items'),
+        pk=pk,
+    )
+    if proposal.is_service_order or proposal.status == 'approved':
+        messages.info(
+            request,
+            f'A proposta "{proposal.reference_code}" já foi aprovada e não pode ser editada. Você pode visualizá-la ou duplicá-la.',
+        )
+        return redirect('proposals:service_order_preview', pk=proposal.pk)
+
+    if request.method == 'POST':
+        with transaction.atomic():
+            _sync_proposal_items(proposal, request.POST)
+            if request.user.is_authenticated:
+                proposal.updated_by = request.user
+                proposal.save(update_fields=['updated_by', 'updated_at'])
+            _record_proposal_log(
+                request,
+                'updated',
+                proposal=proposal,
+                details='Tabelas e itens atualizados',
+            )
+        messages.success(request, f'Tabelas de "{proposal.reference_code}" salvas com sucesso.')
+        after_save = request.POST.get('after_save', '')
+        if after_save == 'edit':
+            return redirect('proposals:edit', pk=proposal.pk)
+        if after_save == 'preview':
+            return redirect('proposals:preview', pk=proposal.pk)
+        return redirect('proposals:payment_edit', pk=proposal.pk)
+
+    return render(
+        request,
+        'proposals/proposal_tables_form.html',
+        {
+            'proposal': proposal,
+            'editor_tables': _build_tables_context(proposal=proposal),
+            'entry_percent_int': int(round(proposal.entry_percent or 0)),
+            'installments_count_int': max(1, int(proposal.installments_count or 1)),
+            'cash_discount_int': int(round(proposal.cash_discount_percent or 0)),
+            'custom_cash_str': (
+                format_decimal_ptbr(proposal.custom_cash_value, 2)
+                if proposal.custom_cash_value is not None
+                else ''
+            ),
+        },
+    )
+
+
+def proposal_payment_edit(request, pk):
+    proposal = get_object_or_404(
+        Proposal.objects.select_related('client').prefetch_related('items', 'tables__items'),
+        pk=pk,
+    )
+    if proposal.is_service_order or proposal.status == 'approved':
+        messages.info(
+            request,
+            f'A proposta "{proposal.reference_code}" já foi aprovada e não pode ser editada. Você pode visualizá-la ou duplicá-la.',
+        )
+        return redirect('proposals:service_order_preview', pk=proposal.pk)
+
+    if request.method == 'POST':
+        form = ProposalPaymentForm(request.POST, instance=proposal)
+        if form.is_valid():
+            is_approving = request.POST.get('approve_proposal') == '1'
+            with transaction.atomic():
+                proposal = form.save(commit=False)
+                if request.user.is_authenticated:
+                    proposal.updated_by = request.user
+                if is_approving:
+                    proposal.status = 'approved'
+                    proposal.is_service_order = True
+                    if not proposal.acceptance_date:
+                        proposal.acceptance_date = timezone.localdate()
+                proposal.save()
+                if is_approving:
+                    _record_proposal_log(
+                        request,
+                        'approved',
+                        proposal=proposal,
+                        details='Proposta aprovada e convertida em Ordem de Serviço',
+                    )
+                else:
+                    _record_proposal_log(
+                        request,
+                        'updated',
+                        proposal=proposal,
+                        details='Condições de pagamento e prazos atualizados',
+                    )
+            if is_approving:
+                messages.success(
+                    request,
+                    f'Proposta "{proposal.reference_code}" aprovada e convertida em Ordem de Serviço.',
+                )
+                return redirect('proposals:service_order_preview', pk=proposal.pk)
+            after_save = request.POST.get('after_save', '')
+            if after_save == 'tables':
+                messages.success(request, f'Condições de pagamento de "{proposal.reference_code}" salvas.')
+                return redirect('proposals:tables_edit', pk=proposal.pk)
+            if after_save == 'edit':
+                messages.success(request, f'Condições de pagamento de "{proposal.reference_code}" salvas.')
+                return redirect('proposals:edit', pk=proposal.pk)
+            messages.success(request, f'Proposta "{proposal.reference_code}" atualizada com sucesso.')
+            return redirect('proposals:preview', pk=proposal.pk)
+    else:
+        form = ProposalPaymentForm(instance=proposal)
+
+    return render(
+        request,
+        'proposals/proposal_payment_form.html',
+        {
+            'form': form,
+            'proposal': proposal,
+            'option_scenarios': get_proposal_option_scenarios(proposal),
+            'total_value_raw': f'{proposal.total_value:.2f}',
+            'formatted_total': format_brl(proposal.total_value),
+            'formatted_entry': format_brl(proposal.entry_value),
+            'formatted_cash': format_brl(proposal.cash_value),
+            'issue_date_iso': proposal.issue_date.strftime('%Y-%m-%d') if proposal.issue_date else '',
         },
     )
 
@@ -531,13 +820,14 @@ def proposal_import_spreadsheet(request):
 @require_POST
 def proposal_duplicate(request, pk):
     original = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables'),
         pk=pk,
     )
     source_ref = original.reference_code
     with transaction.atomic():
         items_copy = list(original.items.all())
         recipients_copy = list(original.recipients.all())
+        tables_copy = list(original.tables.all())
         original.pk = None
         original.reference_code = _next_duplicate_reference_code(source_ref)
         original.status = 'draft'
@@ -552,9 +842,18 @@ def proposal_duplicate(request, pk):
             recipient.pk = None
             recipient.proposal = original
             recipient.save()
+        table_map = {}
+        for tbl in tables_copy:
+            old_tbl_id = tbl.pk
+            tbl.pk = None
+            tbl.proposal = original
+            tbl.save()
+            table_map[old_tbl_id] = tbl
         for item in items_copy:
+            old_item_tbl_id = item.table_id
             item.pk = None
             item.proposal = original
+            item.table = table_map.get(old_item_tbl_id)
             item.save()
         _record_proposal_log(
             request,
@@ -592,24 +891,40 @@ def proposal_delete(request, pk):
     return redirect('proposals:list')
 
 
+def _format_preview_tables(proposal, include_prices=True):
+    formatted = []
+    for tbl_data in get_proposal_tables(proposal):
+        tbl_items = []
+        for item in tbl_data['items']:
+            row = {
+                'order': item.order,
+                'width': format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                'height': format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                'quantity': item.quantity,
+                'area_m2': format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                'description': item.description,
+            }
+            if include_prices:
+                row['total_price'] = format_brl(item.total_price)
+            tbl_items.append(row)
+        formatted.append({
+            'title': tbl_data['title'],
+            'role': tbl_data.get('role', 'main'),
+            'has_dimensions_columns': tbl_data['has_dimensions_columns'],
+            'items': tbl_items,
+            'formatted_subtotal': format_brl(tbl_data['subtotal']),
+        })
+    return formatted
+
+
 def proposal_preview(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'),
         pk=pk,
     )
     company = CompanySettings.get_solo()
-    items = [
-        {
-            'order': item.order,
-            'width': format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-            'height': format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-            'quantity': item.quantity,
-            'area_m2': format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-            'description': item.description,
-            'total_price': format_brl(item.total_price),
-        }
-        for item in proposal.items.all()
-    ]
+    tables = _format_preview_tables(proposal, include_prices=True)
+    items = [item for tbl in tables for item in tbl['items']]
     remaining_percent = Decimal('100') - proposal.entry_percent
     return render(
         request,
@@ -647,13 +962,16 @@ def proposal_preview(request, pk):
             'entry_percent_display': format_decimal_ptbr(proposal.entry_percent, 0),
             'remaining_percent_display': format_decimal_ptbr(remaining_percent, 0),
             'items': items,
+            'tables': tables,
+            'option_scenarios': get_proposal_option_scenarios(proposal),
+            'has_multiple_tables': len(tables) > 1,
         },
     )
 
 
 def proposal_pdf(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'), pk=pk
     )
     company = CompanySettings.get_solo()
     pdf_bytes = generate_proposal_pdf(proposal, company)
@@ -664,7 +982,7 @@ def proposal_pdf(request, pk):
 
 def proposal_docx(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'), pk=pk
     )
     company = CompanySettings.get_solo()
     docx_bytes = generate_proposal_docx(proposal, company)
@@ -702,21 +1020,12 @@ def proposal_approve(request, pk):
 
 def service_order_preview(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'),
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'),
         pk=pk,
     )
     company = CompanySettings.get_solo()
-    items = [
-        {
-            'order': item.order,
-            'width': format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-            'height': format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-            'quantity': item.quantity,
-            'area_m2': format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-            'description': item.description,
-        }
-        for item in proposal.items.all()
-    ]
+    tables = _format_preview_tables(proposal, include_prices=False)
+    items = [item for tbl in tables for item in tbl['items']]
     return render(
         request,
         'proposals/service_order_preview.html',
@@ -738,13 +1047,16 @@ def service_order_preview(request, pk):
             'material_deadline_display': format_material_deadline_text(proposal),
             'installation_deadline_display': format_installation_deadline_text(proposal),
             'items': items,
+            'tables': tables,
+            'option_scenarios': get_proposal_option_scenarios(proposal),
+            'has_multiple_tables': len(tables) > 1,
         },
     )
 
 
 def service_order_pdf(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'), pk=pk
     )
     company = CompanySettings.get_solo()
     pdf_bytes = generate_service_order_pdf(proposal, company)
@@ -755,7 +1067,7 @@ def service_order_pdf(request, pk):
 
 def service_order_docx(request, pk):
     proposal = get_object_or_404(
-        Proposal.objects.select_related('client').prefetch_related('items', 'recipients'), pk=pk
+        Proposal.objects.select_related('client').prefetch_related('items', 'recipients', 'tables__items'), pk=pk
     )
     company = CompanySettings.get_solo()
     docx_bytes = generate_service_order_docx(proposal, company)

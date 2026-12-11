@@ -14,7 +14,7 @@
         Nova Proposta
       {% endif %}
     </h1>
-    <p class="page-subtitle">Preencha cliente, conteúdo técnico, itens e condições comerciais.</p>
+    <p class="page-subtitle">Etapa 1 de 3 — Documentação da Proposta (Dados gerais, solicitante e conteúdo técnico).</p>
   </div>
   <div class="actions-row">
     {% if is_edit %}
@@ -28,6 +28,8 @@
     <a href="{% url 'proposals:list' %}" class="btn btn-sm">Voltar</a>
   </div>
 </div>
+
+{% include 'proposals/_proposal_stepper.html' with active_step=1 %}
 
 <form id="proposal-editor-form" method="post" class="proposal-editor" autocomplete="off">
   {% csrf_token %}
@@ -158,6 +160,17 @@
     <div id="recipients-validation-alert" class="recipients-validation-alert" hidden></div>
     <p class="recipients-hint">O prefixo padrão é <strong>At.</strong>, mas pode ser alterado livremente (ex: ARQ., ENG.). Telefone e e-mail são opcionais, se ficarem em branco, não aparecem na proposta.</p>
 
+    <div class="form-grid-2">
+      <div class="form-group">
+        <label for="{{ form.condominium_name.id_for_label }}">Condomínio (opcional)</label>
+        {{ form.condominium_name }}
+      </div>
+      <div class="form-group">
+        <label for="{{ form.apartment_number.id_for_label }}">Nº do Apartamento (opcional)</label>
+        {{ form.apartment_number }}
+      </div>
+    </div>
+
     <div class="form-grid-4">
       <div class="form-group">
         <label for="{{ form.client_address.id_for_label }}">Endereço</label>
@@ -186,11 +199,9 @@
     <div class="form-group">
       <label for="{{ form.intro_text.id_for_label }}">Introdução</label>
       {% if intro_modalities %}
-        <div class="selector-strip">
-          <div class="selector-strip-head">
-            <span class="comp-sublabel">Modalidade do serviço</span>
-          </div>
-          <div class="selector-strip-body">
+        <details class="minimal-details minimal-details-compact">
+          <summary>Modalidade do serviço</summary>
+          <div class="minimal-details-body" style="padding:10px 12px;">
             <div class="comp-tags-wrap">
               {% for value, label in intro_modalities %}
                 <button type="button"
@@ -203,7 +214,7 @@
               {% endfor %}
             </div>
           </div>
-        </div>
+        </details>
       {% endif %}
       {{ form.intro_text }}
     </div>
@@ -211,12 +222,12 @@
     <div class="form-group">
       <label for="{{ form.regulatory_norms.id_for_label }}">Normas Regulamentadoras</label>
       {% if norm_presets %}
-        <div class="selector-strip">
-          <div class="selector-strip-head">
-            <span class="comp-sublabel">Tópicos do projeto (ABNT)</span>
-            <span class="comp-tab-count" data-norms-count>0 selecionados</span>
-          </div>
-          <div class="selector-strip-body">
+        <details class="minimal-details minimal-details-compact">
+          <summary>
+            <span>Tópicos do projeto (ABNT)</span>
+            <span class="comp-tab-count" data-norms-count style="margin-left:auto;margin-right:8px;">0 selecionados</span>
+          </summary>
+          <div class="minimal-details-body" style="padding:10px 12px;">
             <div class="comp-tags-wrap">
               {% for preset in norm_presets %}
                 <button type="button"
@@ -229,7 +240,7 @@
               {% endfor %}
             </div>
           </div>
-        </div>
+        </details>
       {% endif %}
       {{ form.regulatory_norms }}
     </div>
@@ -237,77 +248,82 @@
     <div class="form-group">
       <label for="{{ form.technical_composition.id_for_label }}">Composição / Especificações Técnicas</label>
       {% if composition_presets %}
-        <div class="comp-panel">
-          <div class="comp-tabs" role="tablist">
-            <button type="button" class="comp-tab-btn active" data-comp-tab="linha">
-              1. Linha Especificada
-            </button>
-            <button type="button" class="comp-tab-btn" data-comp-tab="acabamento">
-              2. Acabamento Superficial
-            </button>
-            <button type="button" class="comp-tab-btn" data-comp-tab="acessorios">
-              3. Acessórios Utilizados
-            </button>
-          </div>
+        <details class="minimal-details minimal-details-compact">
+          <summary>Selecionar linhas, acabamentos e acessórios</summary>
+          <div class="minimal-details-body" style="padding:0;">
+            <div class="comp-panel" style="margin-bottom:0;border:0;border-radius:0;">
+              <div class="comp-tabs" role="tablist">
+                <button type="button" class="comp-tab-btn active" data-comp-tab="linha">
+                  1. Linha Especificada
+                </button>
+                <button type="button" class="comp-tab-btn" data-comp-tab="acabamento">
+                  2. Acabamento Superficial
+                </button>
+                <button type="button" class="comp-tab-btn" data-comp-tab="acessorios">
+                  3. Acessórios Utilizados
+                </button>
+              </div>
 
-          <div class="comp-pane active" data-comp-pane="linha">
-            <div class="comp-header-row" style="margin-bottom:8px;">
-              <span class="comp-sublabel">Filtrar categoria</span>
-              <div class="comp-filter-tabs">
-                <button type="button" class="filter-tab-btn active" data-line-filter="aluminio">Alumínio Hydro</button>
-                <button type="button" class="filter-tab-btn" data-line-filter="sistemas">Sistemas</button>
-                <button type="button" class="filter-tab-btn" data-line-filter="box">Box</button>
-                <button type="button" class="filter-tab-btn" data-line-filter="all">Todos</button>
+              <div class="comp-pane active" data-comp-pane="linha">
+                <div class="comp-header-row" style="margin-bottom:8px;">
+                  <span class="comp-sublabel">Filtrar categoria</span>
+                  <div class="comp-filter-tabs">
+                    <button type="button" class="filter-tab-btn active" data-line-filter="aluminio">Alumínio Hydro</button>
+                    <button type="button" class="filter-tab-btn" data-line-filter="sistemas">Sistemas</button>
+                    <button type="button" class="filter-tab-btn" data-line-filter="box">Box</button>
+                    <button type="button" class="filter-tab-btn" data-line-filter="all">Todos</button>
+                  </div>
+                </div>
+                <div class="comp-tags-wrap">
+                  {% for line in composition_presets.hydro_lines %}
+                    <button type="button" class="comp-tag comp-chip" data-comp-group="hydro" data-line-cat="aluminio" data-comp-value="{{ line }}" aria-pressed="false">{{ line }}</button>
+                  {% endfor %}
+                  {% for sys in composition_presets.glass_systems %}
+                    <button type="button" class="comp-tag comp-chip" data-comp-group="system" data-line-cat="sistemas" data-comp-value="{{ sys }}" aria-pressed="false" style="display:none;">{{ sys }}</button>
+                  {% endfor %}
+                  {% for bx in composition_presets.box_lines %}
+                    <button type="button" class="comp-tag comp-chip" data-comp-group="box" data-line-cat="box" data-comp-value="{{ bx }}" aria-pressed="false" style="display:none;">{{ bx }}</button>
+                  {% endfor %}
+                </div>
               </div>
-            </div>
-            <div class="comp-tags-wrap">
-              {% for line in composition_presets.hydro_lines %}
-                <button type="button" class="comp-tag comp-chip" data-comp-group="hydro" data-line-cat="aluminio" data-comp-value="{{ line }}" aria-pressed="false">{{ line }}</button>
-              {% endfor %}
-              {% for sys in composition_presets.glass_systems %}
-                <button type="button" class="comp-tag comp-chip" data-comp-group="system" data-line-cat="sistemas" data-comp-value="{{ sys }}" aria-pressed="false" style="display:none;">{{ sys }}</button>
-              {% endfor %}
-              {% for bx in composition_presets.box_lines %}
-                <button type="button" class="comp-tag comp-chip" data-comp-group="box" data-line-cat="box" data-comp-value="{{ bx }}" aria-pressed="false" style="display:none;">{{ bx }}</button>
-              {% endfor %}
-            </div>
-          </div>
 
-          <div class="comp-pane" data-comp-pane="acabamento">
-            <div class="comp-subrow">
-              <span class="comp-sublabel">Tipo</span>
-              <div class="comp-tags-wrap">
-                {% for ft in composition_presets.finish_types %}
-                  <button type="button" class="comp-tag comp-chip" data-comp-group="finish_type" data-comp-value="{{ ft }}" aria-pressed="false">{{ ft }}</button>
-                {% endfor %}
+              <div class="comp-pane" data-comp-pane="acabamento">
+                <div class="comp-subrow">
+                  <span class="comp-sublabel">Tipo</span>
+                  <div class="comp-tags-wrap">
+                    {% for ft in composition_presets.finish_types %}
+                      <button type="button" class="comp-tag comp-chip" data-comp-group="finish_type" data-comp-value="{{ ft }}" aria-pressed="false">{{ ft }}</button>
+                    {% endfor %}
+                  </div>
+                </div>
+                <div class="comp-subrow">
+                  <span class="comp-sublabel">Cor / Acabamento</span>
+                  <div class="comp-tags-wrap">
+                    {% for fc in composition_presets.finish_colors %}
+                      <button type="button" class="comp-tag comp-chip" data-comp-group="finish_color" data-comp-value="{{ fc }}" aria-pressed="false">{{ fc }}</button>
+                    {% endfor %}
+                  </div>
+                </div>
               </div>
-            </div>
-            <div class="comp-subrow">
-              <span class="comp-sublabel">Cor / Acabamento</span>
-              <div class="comp-tags-wrap">
-                {% for fc in composition_presets.finish_colors %}
-                  <button type="button" class="comp-tag comp-chip" data-comp-group="finish_color" data-comp-value="{{ fc }}" aria-pressed="false">{{ fc }}</button>
-                {% endfor %}
-              </div>
-            </div>
-          </div>
 
-          <div class="comp-pane" data-comp-pane="acessorios">
-            <div class="comp-subrow">
-              <span class="comp-sublabel">Marcas / Kits</span>
-              <div class="comp-tags-wrap">
-                {% for acc in composition_presets.accessories %}
-                  <button type="button" class="comp-tag comp-chip" data-comp-group="accessory" data-comp-value="{{ acc }}" aria-pressed="false">{{ acc }}</button>
-                {% endfor %}
+              <div class="comp-pane" data-comp-pane="acessorios">
+                <div class="comp-subrow">
+                  <span class="comp-sublabel">Marcas / Kits</span>
+                  <div class="comp-tags-wrap">
+                    {% for acc in composition_presets.accessories %}
+                      <button type="button" class="comp-tag comp-chip" data-comp-group="accessory" data-comp-value="{{ acc }}" aria-pressed="false">{{ acc }}</button>
+                    {% endfor %}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </details>
       {% endif %}
       {{ form.technical_composition }}
     </div>
 
-    <details class="minimal-details" open>
+    <details class="minimal-details">
       <summary>Informações Importantes / Cláusulas</summary>
       <div class="minimal-details-body" style="padding:12px;">
         <div class="form-group" style="margin-bottom:0;">
@@ -322,182 +338,16 @@
     </div>
   </div>
 
-  <div class="editor-section">
-    <div class="editor-section-header">
-      <div>
-        <h2 class="editor-step-title"><span class="step-num">3</span> Itens e Orçamento</h2>
-        <p class="page-subtitle" style="margin-top:2px;">Área (m²) e totais automáticos. Cole do Excel ou importe sua planilha.</p>
-      </div>
-      <div class="actions-row">
-        <button type="button" id="paste-spreadsheet-btn" class="btn btn-sm" data-import-url="{% url 'proposals:import_spreadsheet' %}">Colar Planilha (Ctrl+V)</button>
-        <label class="btn btn-sm" style="cursor:pointer;">
-          Importar Planilha (.xlsx / .csv)
-          <input type="file" id="import-spreadsheet-file" accept=".xlsx,.csv,.tsv,.txt" data-import-url="{% url 'proposals:import_spreadsheet' %}" hidden>
-        </label>
-        <button type="button" id="add-proposal-item-btn" class="btn btn-sm btn-primary">+ Adicionar Item</button>
-      </div>
-    </div>
-
-    <div id="paste-spreadsheet-box" class="selector-strip" style="display:none;margin-bottom:12px;">
-      <div class="selector-strip-head">
-        <span class="comp-sublabel">Colar linhas do Excel / Google Sheets (Ctrl+V)</span>
-        <button type="button" id="close-paste-box-btn" class="btn-icon-remove" title="Fechar">×</button>
-      </div>
-      <div class="selector-strip-body">
-        <textarea id="paste-spreadsheet-textarea" class="input-inline" rows="4" placeholder="Cole aqui as linhas copiadas do Excel (Item, Largura, Altura, Qtd, m², Descrição, Valor Total)"></textarea>
-        <div class="actions-row" style="margin-top:8px;">
-          <button type="button" id="apply-pasted-spreadsheet-btn" class="btn btn-sm btn-primary">Aplicar na Tabela</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="table-meta-bar">
-      <div class="table-meta-field">
-        <label for="{{ form.table_title.id_for_label }}">Título da Tabela</label>
-        {{ form.table_title }}
-      </div>
-      <label class="table-meta-toggle">
-        {{ form.has_dimensions_columns }}
-        <span>Exibir colunas Largura, Altura e m²</span>
-      </label>
-    </div>
-
-    <div class="table-wrap">
-      <table class="items-table">
-        <thead>
-          <tr>
-            <th class="col-item">Item</th>
-            <th class="dim-col col-dim">Largura</th>
-            <th class="dim-col col-dim">Altura</th>
-            <th class="col-qty">Qtd</th>
-            <th class="dim-col col-area">m²</th>
-            <th class="col-desc">Descrição</th>
-            <th class="dim-col col-unit-m2">Valor / m² (R$)</th>
-            <th class="col-price">Valor Total (R$)</th>
-            <th class="col-act"></th>
-          </tr>
-        </thead>
-        <tbody id="proposal-items-body">
-          {% for item in items %}
-            <tr>
-              <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="{{ item.order }}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" value="{{ item.width|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" value="{{ item.height|dec_ptbr:3 }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
-              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="{{ item.quantity }}" min="1" step="1" autocomplete="off"></td>
-              <td class="dim-col col-area"><span class="area-pill item-area-display">{{ item.area_m2|dec_ptbr:2|default:'-' }}</span></td>
-              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" autocomplete="off">{{ item.description }}</textarea></td>
-              <td class="dim-col col-unit-m2">
-                <input type="text"
-                       class="input-inline input-unit-m2"
-                       name="item_price_m2[]"
-                       value="{% if item.price_per_m2 is not None %}{{ item.price_per_m2|dec_ptbr:2 }}{% endif %}"
-                       placeholder="0,00"
-                       data-thousands="2"
-                       inputmode="decimal"
-                       autocomplete="off"
-                       title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
-              </td>
-              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" value="{{ item.total_price|dec_ptbr:2 }}" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
-              <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
-            </tr>
-          {% empty %}
-            <tr>
-              <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="1" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
-              <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
-              <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="1" min="1" step="1" autocomplete="off"></td>
-              <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
-              <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço" autocomplete="off"></textarea></td>
-              <td class="dim-col col-unit-m2">
-                <input type="text"
-                       class="input-inline input-unit-m2"
-                       name="item_price_m2[]"
-                       placeholder="0,00"
-                       data-thousands="2"
-                       inputmode="decimal"
-                       autocomplete="off"
-                       title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
-              </td>
-              <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
-              <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-  </div>
-
-  <div class="editor-section">
-    <div class="editor-section-header">
-      <h2 class="editor-step-title"><span class="step-num">4</span> Condições de Pagamento e Prazos</h2>
-    </div>
-
-    <span class="editor-sublabel">Pagamento</span>
-    <div class="form-grid-4">
-      <div class="form-group">
-        <label for="{{ form.entry_percent.id_for_label }}">Entrada (%)</label>
-        {{ form.entry_percent }}
-      </div>
-      <div class="form-group">
-        <label for="{{ form.installments_count.id_for_label }}">Parcelas do Restante</label>
-        <div class="input-with-suffix">
-          {{ form.installments_count }}
-          <span class="input-suffix">x</span>
-        </div>
-      </div>
-      <div class="form-group">
-        <label for="{{ form.cash_discount_percent.id_for_label }}">Desconto à Vista (%)</label>
-        {{ form.cash_discount_percent }}
-      </div>
-      <div class="form-group">
-        <label for="{{ form.custom_cash_value.id_for_label }}">Valor à Vista Manual (opcional)</label>
-        {{ form.custom_cash_value }}
-      </div>
-    </div>
-
-    <hr class="editor-divider">
-    <span class="editor-sublabel">Prazos e Validade</span>
-    <div class="form-grid-4 deadlines-grid">
-      <div class="form-group">
-        <label for="{{ form.validity_days.id_for_label }}">Validade da Proposta</label>
-        <div class="input-with-suffix">
-          {{ form.validity_days }}
-          <span class="input-suffix">dias</span>
-        </div>
-        <span id="validity-date-preview" class="deadline-preview"></span>
-      </div>
-      <div class="form-group">
-        <label for="{{ form.material_deadline_days.id_for_label }}">Prazo para Recebimento de Material</label>
-        <div class="input-with-suffix">
-          {{ form.material_deadline_days }}
-          <span class="input-suffix">dias úteis</span>
-        </div>
-        <span id="material-date-preview" class="deadline-preview"></span>
-      </div>
-      <div class="form-group">
-        <label for="{{ form.installation_deadline_days.id_for_label }}">Prazo de Instalação / Entrega</label>
-        <div class="input-with-suffix">
-          {{ form.installation_deadline_days }}
-          <span class="input-suffix">dias úteis</span>
-        </div>
-        <span id="installation-date-preview" class="deadline-preview"></span>
-      </div>
-      <div class="form-group">
-        <label for="{{ form.acceptance_date.id_for_label }}">Data do Aceite (OS)</label>
-        {{ form.acceptance_date }}
-      </div>
-    </div>
-  </div>
-
   <div class="sticky-editor-bar">
     <div class="sticky-totals">
-      <div>Total: <strong id="live-total-display">R$ 0,00</strong></div>
-      <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">R$ 0,00</strong></div>
-      <div>À Vista: <strong id="live-cash-display">R$ 0,00</strong></div>
+      <div><strong>Etapa 1 de 3</strong> — Documentação da Proposta</div>
     </div>
     <div class="actions-row">
       <a href="{% url 'proposals:list' %}" class="btn btn-sm">Cancelar</a>
-      <button type="submit" class="btn btn-primary">Salvar e Visualizar Proposta</button>
+      {% if is_edit %}
+        <button type="submit" name="after_save" value="preview" class="btn btn-sm">Salvar e Visualizar</button>
+      {% endif %}
+      <button type="submit" name="after_save" value="tables" class="btn btn-primary">Salvar e Avançar: Produtos e Serviços →</button>
     </div>
   </div>
 </form>

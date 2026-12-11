@@ -177,17 +177,50 @@
 }
 
 .a4-payment-item {
-  margin: 0 0 7px;
-  line-height: 1.48;
+  margin: 4px 0 4px;
+  line-height: 1.44;
 }
 
 .a4-payment-sub {
-  margin: 0 0 6px 20px;
-  line-height: 1.48;
+  margin: 0 0 4px 18px;
+  line-height: 1.44;
+}
+
+.a4-payment-option-line {
+  margin: 0 0 5px 34px;
+  line-height: 1.42;
+}
+
+.a4-payment-item.a4-payment-gap-before {
+  margin-top: calc(4px + 0.5pt);
+}
+
+.a4-payment-sub.a4-payment-gap-before {
+  margin-top: 0.5pt;
+}
+
+.a4-payment-deadline-item + .a4-payment-deadline-item {
+  margin-top: calc(4px + 0.5pt);
 }
 
 .a4-table-block {
-  margin: 14px 0 18px;
+  margin: 10px 0 12px;
+}
+
+.a4-options-summary {
+  margin: 10px 0 18px;
+}
+
+.a4-grand-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  border: 1px solid #111111;
+  background: #f1f5f9;
+  font-size: 10pt;
+  font-weight: 700;
+  margin: 6px 0 16px;
 }
 
 .a4-os-meta {
@@ -255,8 +288,9 @@
 .a4-table th,
 .a4-table td {
   border: 1px solid #111111;
-  padding: 5px 7px;
+  padding: 3px 6px;
   vertical-align: middle;
+  line-height: 1.25;
 }
 
 .a4-table .a4-table-banner {
@@ -265,6 +299,7 @@
   color: #1e3a8a;
   background: #f1f5f9;
   font-size: 10.5pt;
+  padding: 4px 6px;
 }
 
 .a4-table th {

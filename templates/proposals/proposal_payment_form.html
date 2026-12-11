@@ -1,0 +1,142 @@
+{% extends 'base.html' %}
+{% load prumo_format %}
+
+{% block title %}Pagamento e Prazos — Proposta {{ proposal.reference_code }} — Prumo.OS{% endblock %}
+{% block topbar_title %}Pagamento e Prazos: {{ proposal.reference_code }}{% endblock %}
+
+{% block content %}
+<div class="page-header" style="margin-bottom:16px;">
+  <div>
+    <h1>Condições de Pagamento e Prazos — {{ proposal.reference_code }}</h1>
+    <p class="page-subtitle">Etapa 3 de 3 — Defina entrada, parcelamento, desconto à vista e prazos de entrega.</p>
+  </div>
+  <div class="actions-row">
+    <a href="{% url 'proposals:tables_edit' proposal.pk %}" class="btn btn-sm">← Produtos e Serviços</a>
+    <a href="{% url 'proposals:preview' proposal.pk %}" class="btn btn-sm">Visualizar A4 / Exportar</a>
+    {% if not proposal.is_service_order and proposal.status != 'approved' %}
+      <button type="submit" form="proposal-payment-form" name="approve_proposal" value="1" class="btn btn-sm btn-success">Aprovar Proposta</button>
+    {% endif %}
+  </div>
+</div>
+
+{% include 'proposals/_proposal_stepper.html' with active_step=3 %}
+
+<form id="proposal-payment-form"
+      method="post"
+      class="proposal-editor"
+      autocomplete="off"
+      data-proposal-total="{{ total_value_raw }}"
+      data-issue-date="{{ issue_date_iso }}">
+  {% csrf_token %}
+  {% if form.errors %}
+    <div class="alert alert-error" style="margin-bottom:14px;">Verifique os campos destacados abaixo. {{ form.errors }}</div>
+  {% endif %}
+
+  <div class="editor-section">
+    <div class="editor-section-header">
+      <h2 class="editor-step-title"><span class="step-num">3</span> Condições de Pagamento e Prazos</h2>
+    </div>
+
+    <span class="editor-sublabel">Pagamento</span>
+    <div class="form-grid-4">
+      <div class="form-group">
+        <label for="{{ form.entry_percent.id_for_label }}">Entrada (%)</label>
+        {{ form.entry_percent }}
+      </div>
+      <div class="form-group">
+        <label for="{{ form.installments_count.id_for_label }}">Parcelas do Restante</label>
+        <div class="input-with-suffix">
+          {{ form.installments_count }}
+          <span class="input-suffix">x</span>
+        </div>
+      </div>
+      <div class="form-group">
+        <label for="{{ form.cash_discount_percent.id_for_label }}">Desconto à Vista (%)</label>
+        {{ form.cash_discount_percent }}
+      </div>
+      <div class="form-group">
+        <label for="{{ form.custom_cash_value.id_for_label }}">Valor à Vista Manual (opcional)</label>
+        {{ form.custom_cash_value }}
+      </div>
+    </div>
+
+    <hr class="editor-divider">
+    <span class="editor-sublabel">Prazos e Validade</span>
+    <div class="form-grid-4 deadlines-grid">
+      <div class="form-group">
+        <label for="{{ form.validity_days.id_for_label }}">Validade da Proposta</label>
+        <div class="input-with-suffix">
+          {{ form.validity_days }}
+          <span class="input-suffix">dias</span>
+        </div>
+        <span id="validity-date-preview" class="deadline-preview"></span>
+      </div>
+      <div class="form-group">
+        <label for="{{ form.material_deadline_days.id_for_label }}">Prazo para Recebimento de Material</label>
+        <div class="input-with-suffix">
+          {{ form.material_deadline_days }}
+          <span class="input-suffix">dias úteis</span>
+        </div>
+        <span id="material-date-preview" class="deadline-preview"></span>
+      </div>
+      <div class="form-group">
+        <label for="{{ form.installation_deadline_days.id_for_label }}">Prazo de Instalação / Entrega</label>
+        <div class="input-with-suffix">
+          {{ form.installation_deadline_days }}
+          <span class="input-suffix">dias úteis</span>
+        </div>
+        <span id="installation-date-preview" class="deadline-preview"></span>
+      </div>
+      <div class="form-group">
+        <label for="{{ form.acceptance_date.id_for_label }}">Data do Aceite (OS)</label>
+        {{ form.acceptance_date }}
+      </div>
+    </div>
+
+    {% if option_scenarios %}
+      <hr class="editor-divider">
+      <div class="options-summary-panel" id="payment-options-summary">
+        <div class="options-summary-header">
+          <strong>Resumo por Opção da Proposta</strong>
+          <span>Valores calculados para cada combinação (Principal + Variação)</span>
+        </div>
+        <div class="options-summary-list">
+          {% for sc in option_scenarios %}
+            <div class="options-summary-row payment-option-row" data-scenario-total="{{ sc.total_raw }}">
+              <div class="options-summary-title">
+                <span class="options-summary-badge">Opção {{ sc.index }}</span>
+                <span>{{ sc.label }}</span>
+              </div>
+              <div class="options-summary-values">
+                <strong>{{ sc.formatted_total }}</strong>
+                <span class="options-summary-sub">Entrada: <span class="payment-option-entry">{{ sc.formatted_entry }}</span></span>
+                <span class="options-summary-sub">À Vista: <span class="payment-option-cash">{{ sc.formatted_cash }}</span></span>
+              </div>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="sticky-editor-bar">
+    {% if option_scenarios %}
+      <div class="sticky-totals">
+        {% for sc in option_scenarios %}
+          <div>Opção {{ sc.index }}: <strong>{{ sc.formatted_total }}</strong></div>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="sticky-totals">
+        <div>Total: <strong id="live-total-display">{{ formatted_total }}</strong></div>
+        <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">{{ formatted_entry }}</strong></div>
+        <div>À Vista: <strong id="live-cash-display">{{ formatted_cash }}</strong></div>
+      </div>
+    {% endif %}
+    <div class="actions-row">
+      <button type="submit" name="after_save" value="tables" class="btn btn-sm">← Etapa 2: Produtos e Serviços</button>
+      <button type="submit" class="btn btn-primary">Salvar e Visualizar Proposta</button>
+    </div>
+  </div>
+</form>
+{% endblock %}

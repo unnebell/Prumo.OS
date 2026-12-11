@@ -10,14 +10,17 @@ from .models import Client
 
 def client_list(request):
     query = request.GET.get('q', '').strip()
-    clients = Client.objects.all()
+    clients = Client.objects.prefetch_related('proposals').all()
     if query:
         clients = clients.filter(
             Q(name__icontains=query)
             | Q(document__icontains=query)
             | Q(city__icontains=query)
             | Q(building_or_reference__icontains=query)
-        )
+            | Q(address__icontains=query)
+            | Q(proposals__condominium_name__icontains=query)
+            | Q(proposals__apartment_number__icontains=query)
+        ).distinct()
     return render(request, 'clients/client_list.html', {'clients': clients, 'query': query})
 
 
@@ -34,8 +37,8 @@ def client_create(request):
 
 
 def client_detail(request, pk):
-    client = get_object_or_404(Client, pk=pk)
-    proposals = client.proposals.prefetch_related('items').all()
+    client = get_object_or_404(Client.objects.prefetch_related('proposals'), pk=pk)
+    proposals = client.proposals.prefetch_related('items', 'tables__items').all()
     return render(request, 'clients/client_detail.html', {'client': client, 'proposals': proposals})
 
 

@@ -35,7 +35,7 @@ COMPOSITION_PRESETS = {
     ],
     'glass_systems': [
         'Sistema Versatik TecVidro',
-        'Sistema EuroGlass',
+        'Euroglass - OlgaColor',
         'SlideGlass - OlgaColor',
     ],
     'box_lines': [
@@ -112,6 +112,8 @@ class Proposal(models.Model):
     )
     responsible_company_name = models.CharField('Empresa Responsável', max_length=200, blank=True)
     responsible_company_cnpj = models.CharField('CNPJ da Empresa', max_length=30, blank=True)
+    condominium_name = models.CharField('Condomínio', max_length=200, blank=True)
+    apartment_number = models.CharField('Apartamento', max_length=50, blank=True)
 
     title = models.CharField('Título da Proposta', max_length=200)
     city = models.CharField('Cidade', max_length=100, default='Ananindeua')
@@ -226,6 +228,19 @@ class Proposal(models.Model):
 
     @property
     def total_value(self) -> Decimal:
+        db_tables = list(self.tables.prefetch_related('items').all())
+        if db_tables and any(t.role == 'option' for t in db_tables):
+            main_sum = sum(
+                (t.subtotal_value for t in db_tables if t.role != 'option'),
+                Decimal('0.00'),
+            )
+            orphan_sum = sum(
+                (item.total_price for item in self.items.all() if item.table_id is None),
+                Decimal('0.00'),
+            )
+            first_option = next((t for t in db_tables if t.role == 'option'), None)
+            opt_sum = first_option.subtotal_value if first_option else Decimal('0.00')
+            return main_sum + orphan_sum + opt_sum
         return sum((item.total_price for item in self.items.all()), Decimal('0.00'))
 
     @property
@@ -250,8 +265,36 @@ class Proposal(models.Model):
         return (self.total_value * factor).quantize(Decimal('0.01'))
 
 
+class ProposalTable(models.Model):
+    ROLE_CHOICES = [
+        ('main', 'Principal (soma fixa)'),
+        ('option', 'Variação / Opção'),
+    ]
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name='tables')
+    order = models.PositiveIntegerField('Ordem', default=1)
+    title = models.CharField('Título da Tabela', max_length=120, default='Esquadrias')
+    role = models.CharField('Tipo da Tabela', max_length=20, choices=ROLE_CHOICES, default='main')
+    has_dimensions_columns = models.BooleanField('Exibir Largura, Altura e m²?', default=True)
+
+    class Meta:
+        ordering = ['order', 'id']
+        verbose_name = 'Tabela da Proposta'
+        verbose_name_plural = 'Tabelas da Proposta'
+
+    @property
+    def subtotal_value(self) -> Decimal:
+        return sum((item.total_price for item in self.items.all()), Decimal('0.00'))
+
+    def __str__(self):
+        return f'{self.title} - {self.proposal.reference_code}'
+
+
 class ProposalItem(models.Model):
     proposal = models.ForeignKey(Proposal, on_delete=models.CASCADE, related_name='items')
+    table = models.ForeignKey(
+        ProposalTable, on_delete=models.CASCADE, null=True, blank=True, related_name='items'
+    )
     order = models.PositiveIntegerField('Item', default=1, validators=[MinValueValidator(1)])
     width = models.DecimalField(
         'Largura (m)',

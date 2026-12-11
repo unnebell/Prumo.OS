@@ -304,12 +304,20 @@ def format_entry_payment_plain(proposal):
     pct = format_decimal_ptbr(pct_val, 0)
     entry = format_brl(proposal.entry_value)
     rem = format_brl(proposal.remaining_value)
+    is_half = pct_val == Decimal('50')
     if installments > 1:
         inst = format_brl(proposal.installment_value)
+        if is_half:
+            return (
+                f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} '
+                f'e restante dividido em {installments}x de {inst}.'
+            )
         return (
             f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} '
             f'e restante ({rem}) dividido em {installments}x de {inst}.'
         )
+    if is_half:
+        return f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} e restante na entrega.'
     return f'2.1 Entrada de {pct}% no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
 
 
@@ -324,12 +332,20 @@ def format_entry_payment_html(proposal):
     pct = f'<b>{format_decimal_ptbr(pct_val, 0)}%</b>'
     entry = f'<b>{format_brl(proposal.entry_value)}</b>'
     rem = f'<b>{format_brl(proposal.remaining_value)}</b>'
+    is_half = pct_val == Decimal('50')
     if installments > 1:
         inst = f'<b>{format_brl(proposal.installment_value)}</b>'
+        if is_half:
+            return (
+                f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} '
+                f'e restante dividido em <b>{installments}x</b> de {inst}.'
+            )
         return (
             f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} '
             f'e restante ({rem}) dividido em <b>{installments}x</b> de {inst}.'
         )
+    if is_half:
+        return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante na entrega.'
     return f'2.1 Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
 
 
@@ -424,6 +440,19 @@ def get_proposal_header_lines(proposal):
 
     lines.extend(get_proposal_recipient_lines(proposal))
 
+    condo = (getattr(proposal, 'condominium_name', '') or '').strip()
+    apt = (getattr(proposal, 'apartment_number', '') or '').strip()
+    loc_parts = []
+    if condo:
+        loc_parts.append(condo)
+    if apt:
+        if re.match(r'^ap(t|to|artamento)?\.?\b', apt, re.IGNORECASE):
+            loc_parts.append(apt)
+        else:
+            loc_parts.append(f'APT. {apt}')
+    if loc_parts:
+        lines.append(' - '.join(loc_parts))
+
     if client:
         address = (client.address or '').strip()
         if address:
@@ -432,6 +461,121 @@ def get_proposal_header_lines(proposal):
         if city_state:
             lines.append(city_state)
     return lines
+
+
+def get_proposal_tables(proposal):
+    """Returns list of table dicts with title, role, has_dimensions_columns, items, and subtotal."""
+    db_tables = list(proposal.tables.prefetch_related('items').all())
+    if db_tables:
+        result = []
+        for tbl in db_tables:
+            items = list(tbl.items.all())
+            subtotal = sum((item.total_price for item in items), Decimal('0.00'))
+            result.append({
+                'title': tbl.title or proposal.table_title or 'Esquadrias',
+                'role': tbl.role or 'main',
+                'has_dimensions_columns': tbl.has_dimensions_columns,
+                'items': items,
+                'subtotal': subtotal,
+            })
+        orphan_items = [item for item in proposal.items.all() if item.table_id is None]
+        if orphan_items:
+            result[0]['items'].extend(orphan_items)
+            result[0]['subtotal'] += sum((item.total_price for item in orphan_items), Decimal('0.00'))
+        return result
+    items = list(proposal.items.all())
+    return [{
+        'title': proposal.table_title or 'Esquadrias',
+        'role': 'main',
+        'has_dimensions_columns': proposal.has_dimensions_columns,
+        'items': items,
+        'subtotal': sum((item.total_price for item in items), Decimal('0.00')),
+    }]
+
+
+def format_scenario_entry_payment(proposal, sc, html=False):
+    pct_val = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
+    installments = max(1, int(proposal.installments_count or 1))
+    head = sc['heading_html'] if html else sc['heading_plain']
+    is_half = pct_val == Decimal('50')
+
+    if pct_val <= 0:
+        inst = f'<b>{sc["formatted_installment"]}</b>' if html else sc['formatted_installment']
+        vez_word = 'vez' if installments == 1 else 'vezes'
+        inst_count = f'<b>{installments}</b>' if html else str(installments)
+        return f'{head} Pagamento parcelado em {inst_count} {vez_word} no valor de {inst}.'
+
+    pct_txt = format_decimal_ptbr(pct_val, 0)
+    pct = f'<b>{pct_txt}%</b>' if html else f'{pct_txt}%'
+    entry = f'<b>{sc["formatted_entry"]}</b>' if html else sc['formatted_entry']
+    rem = f'<b>{sc["formatted_remaining"]}</b>' if html else sc['formatted_remaining']
+    if installments > 1:
+        inst = f'<b>{sc["formatted_installment"]}</b>' if html else sc['formatted_installment']
+        inst_txt = f'<b>{installments}x</b>' if html else f'{installments}x'
+        if is_half:
+            return f'{head} Entrada de {pct} no ato do aceite no valor de {entry} e restante dividido em {inst_txt} de {inst}.'
+        return f'{head} Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) dividido em {inst_txt} de {inst}.'
+    if is_half:
+        return f'{head} Entrada de {pct} no ato do aceite no valor de {entry} e restante na entrega.'
+    return f'{head} Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
+
+
+def get_proposal_option_scenarios(proposal):
+    """Returns combined scenarios (main tables + each option table) when option tables exist."""
+    tables = get_proposal_tables(proposal)
+    main_tables = [t for t in tables if t.get('role') != 'option']
+    option_tables = [t for t in tables if t.get('role') == 'option']
+    if not option_tables:
+        return []
+
+    base_total = sum((t['subtotal'] for t in main_tables), Decimal('0.00'))
+    base_label = ' + '.join(t['title'] for t in main_tables)
+    entry_pct = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
+    installments = max(1, int(proposal.installments_count or 1))
+    cash_disc = proposal.cash_discount_percent if proposal.cash_discount_percent is not None else Decimal('5')
+    cash_factor = Decimal('1') - (cash_disc / Decimal('100'))
+
+    scenarios = []
+    for idx, opt in enumerate(option_tables, start=1):
+        total = base_total + opt['subtotal']
+        label = f'{base_label} + {opt["title"]}' if base_label else opt['title']
+        opt_upper = opt['title'].upper()
+        base_upper = base_label.upper()
+        if base_upper:
+            heading_html = (
+                f'<u><b>OPÇÃO {idx}</b> - {xml_escape(base_upper)} + <b>{xml_escape(opt_upper)}</b>:</u>'
+            )
+        else:
+            heading_html = f'<u><b>OPÇÃO {idx}</b> - <b>{xml_escape(opt_upper)}</b>:</u>'
+        heading_plain = f'OPÇÃO {idx} - {label.upper()}:'
+
+        entry_value = (total * (entry_pct / Decimal('100'))).quantize(Decimal('0.01'))
+        remaining_value = max(Decimal('0.00'), (total - entry_value).quantize(Decimal('0.01')))
+        installment_value = (remaining_value / Decimal(installments)).quantize(Decimal('0.01'))
+        cash_value = max(Decimal('0.00'), (total * cash_factor).quantize(Decimal('0.01')))
+        sc = {
+            'index': idx,
+            'label': label,
+            'base_label': base_label,
+            'option_title': opt['title'],
+            'heading_html': heading_html,
+            'heading_plain': heading_plain,
+            'total': total,
+            'total_raw': f'{total:.2f}',
+            'entry_value': entry_value,
+            'remaining_value': remaining_value,
+            'installment_value': installment_value,
+            'cash_value': cash_value,
+            'formatted_total': format_brl(total),
+            'formatted_entry': format_brl(entry_value),
+            'formatted_remaining': format_brl(remaining_value),
+            'formatted_installment': format_brl(installment_value),
+            'formatted_cash': format_brl(cash_value),
+        }
+        sc['entry_payment_plain'] = format_scenario_entry_payment(proposal, sc, html=False)
+        sc['entry_payment_html'] = format_scenario_entry_payment(proposal, sc, html=True)
+        scenarios.append(sc)
+    return scenarios
 
 
 def _load_logo_png_bytes(company):
@@ -549,14 +693,27 @@ def _generate_pure_pdf_bytes(proposal, company):
         draw_wrapped(comp)
         y -= 4
 
+    scenarios = get_proposal_option_scenarios(proposal)
     draw_line('CONDIÇÃO DE PAGAMENTO', bold=True, size=10)
-    draw_line(f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', bold=True, size=10)
-    draw_line('2. FORMA DE PAGAMENTO:', size=10)
-    draw_line(
-        format_entry_payment_plain(proposal),
-        x=60,
-    )
-    draw_line(f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', x=60)
+    if scenarios:
+        draw_line('1. VALOR DA PROPOSTA:', bold=True, size=10)
+        for sc in scenarios:
+            draw_line(f'{sc["heading_plain"]} {sc["formatted_total"]}.', bold=True, size=9.5, x=60)
+        draw_line('2. FORMA DE PAGAMENTO:', size=10)
+        draw_line('2.1 Parcelado:', x=60)
+        for sc in scenarios:
+            draw_wrapped(sc['entry_payment_plain'], size=9.5, x=70, max_chars=84)
+        draw_line('2.2 Pagamento à vista no ato do aceite:', x=60)
+        for sc in scenarios:
+            draw_line(f'{sc["heading_plain"]} {sc["formatted_cash"]}.', size=9.5, x=70)
+    else:
+        draw_line(f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', bold=True, size=10)
+        draw_line('2. FORMA DE PAGAMENTO:', size=10)
+        draw_line(
+            format_entry_payment_plain(proposal),
+            x=60,
+        )
+        draw_line(f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', x=60)
     draw_line(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
     draw_line(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
     draw_line(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
@@ -575,21 +732,35 @@ def _generate_pure_pdf_bytes(proposal, company):
         y -= 6
 
     new_page()
-    draw_line(proposal.table_title.upper(), bold=True, size=11)
-    for item in proposal.items.all():
-        if proposal.has_dimensions_columns:
-            dims = (
-                f'Larg: {format_decimal_ptbr(item.width, 3)} | '
-                f'Alt: {format_decimal_ptbr(item.height, 3)} | '
-                f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
-            )
-            draw_line(f'Item {item.order} ({dims}) - {format_brl(item.total_price)}', bold=True, size=9)
-        else:
-            draw_line(f'Item {item.order} (Qtd: {item.quantity}) - {format_brl(item.total_price)}', bold=True, size=9)
-        draw_wrapped(item.description, size=9, x=60, max_chars=86)
-        y -= 2
+    tables = get_proposal_tables(proposal)
+    multi = len(tables) > 1
+    for tbl_idx, tbl_data in enumerate(tables):
+        if tbl_idx > 0:
+            y -= 8
+        draw_line(tbl_data['title'].upper(), bold=True, size=11)
+        for item in tbl_data['items']:
+            if tbl_data['has_dimensions_columns']:
+                dims = (
+                    f'Larg: {format_decimal_ptbr(item.width, 3)} | '
+                    f'Alt: {format_decimal_ptbr(item.height, 3)} | '
+                    f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
+                )
+                draw_line(f'Item {item.order} ({dims}) - {format_brl(item.total_price)}', bold=True, size=9)
+            else:
+                draw_line(f'Item {item.order} (Qtd: {item.quantity}) - {format_brl(item.total_price)}', bold=True, size=9)
+            draw_wrapped(item.description, size=9, x=60, max_chars=86)
+            y -= 2
+        label = 'SUBTOTAL' if multi else 'TOTAL'
+        draw_line(f'{label}: {format_brl(tbl_data["subtotal"])}', bold=True, size=10.5 if multi else 11)
 
-    draw_line(f'TOTAL: {format_brl(proposal.total_value)}', bold=True, size=11)
+    if scenarios:
+        y -= 6
+        draw_line('RESUMO DAS OPÇÕES DA PROPOSTA:', bold=True, size=11)
+        for sc in scenarios:
+            draw_line(f'Opção {sc["index"]} ({sc["label"]}): {sc["formatted_total"]}', bold=True, size=10.5)
+    elif multi:
+        y -= 4
+        draw_line(f'TOTAL GERAL: {format_brl(proposal.total_value)}', bold=True, size=11)
     y -= 20
     ensure_space(30)
     draw_line('_______________________________                    _______________________________', size=10)
@@ -833,23 +1004,58 @@ def generate_proposal_pdf(proposal, company):
             scope_story.append(safe_p(line))
         scope_story.append(Spacer(1, 5))
 
+    scenarios = get_proposal_option_scenarios(proposal)
     scope_story.append(Paragraph('<u><b>CONDIÇÃO DE PAGAMENTO</b></u>', heading_style))
-    scope_story.append(Paragraph(f'1. <u>VALOR DA PROPOSTA:</u> <b>{format_brl(proposal.total_value)}</b>.', payment_style))
-    scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
-    scope_story.append(
-        Paragraph(
-            format_entry_payment_html(proposal),
-            payment_sub_style,
+    if scenarios:
+        payment_opt_style = ParagraphStyle(
+            'PrumoPaymentOption',
+            parent=payment_sub_style,
+            leftIndent=22,
+            leading=13.5,
+            spaceBefore=1,
+            spaceAfter=4,
         )
-    )
-    scope_story.append(
-        Paragraph(
-            f'2.2 Pagamento à vista no ato do aceite no valor de <b>{format_brl(proposal.cash_value)}</b>.',
-            payment_sub_style,
+        scope_story.append(Paragraph('1. <u>VALOR DA PROPOSTA:</u>', payment_style))
+        for sc in scenarios:
+            scope_story.append(
+                Paragraph(
+                    f'{sc["heading_html"]} <b>{xml_escape(sc["formatted_total"])}</b>.',
+                    payment_sub_style,
+                )
+            )
+        scope_story.append(Spacer(1, 0.5))
+        scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
+        scope_story.append(Paragraph('2.1 Parcelado:', payment_sub_style))
+        for sc in scenarios:
+            scope_story.append(Paragraph(sc['entry_payment_html'], payment_opt_style))
+        scope_story.append(Spacer(1, 0.5))
+        scope_story.append(Paragraph('2.2 Pagamento à vista no ato do aceite:', payment_sub_style))
+        for sc in scenarios:
+            scope_story.append(
+                Paragraph(
+                    f'{sc["heading_html"]} <b>{xml_escape(sc["formatted_cash"])}</b>.',
+                    payment_opt_style,
+                )
+            )
+    else:
+        scope_story.append(Paragraph(f'1. <u>VALOR DA PROPOSTA:</u> <b>{format_brl(proposal.total_value)}</b>.', payment_style))
+        scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
+        scope_story.append(
+            Paragraph(
+                format_entry_payment_html(proposal),
+                payment_sub_style,
+            )
         )
-    )
+        scope_story.append(
+            Paragraph(
+                f'2.2 Pagamento à vista no ato do aceite no valor de <b>{format_brl(proposal.cash_value)}</b>.',
+                payment_sub_style,
+            )
+        )
     scope_story.append(Paragraph(f'3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {xml_escape(format_material_deadline_text(proposal))}', payment_style))
+    scope_story.append(Spacer(1, 0.5))
     scope_story.append(Paragraph(f'4. <u>PRAZO DE INSTALAÇÃO/ENTREGA:</u> {xml_escape(format_installation_deadline_text(proposal))}', payment_style))
+    scope_story.append(Spacer(1, 0.5))
     scope_story.append(Paragraph(f'5. <u>VALIDADE DA PROPOSTA:</u> {proposal.validity_days} dias.', payment_style))
     scope_story.append(Spacer(1, 6))
 
@@ -877,64 +1083,112 @@ def generate_proposal_pdf(proposal, company):
     story.append(KeepInFrame(doc.width - 12, doc.height - 12, scope_story, mode='shrink', hAlign='LEFT', vAlign='TOP'))
     story.append(PageBreak())
 
-    items = list(proposal.items.all())
-    if proposal.has_dimensions_columns:
-        rows = [
-            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', '', '', '', ''],
-            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total'],
-        ]
-        for item in items:
-            rows.append([
-                str(item.order),
-                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-                str(item.quantity),
-                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                safe_p(item.description),
-                format_brl(item.total_price),
-            ])
-        rows.append(['', '', '', '', '', Paragraph('<b>Total</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)])
-        col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
-        table_style = [
-            ('SPAN', (0, 0), (-1, 0)),
-            ('SPAN', (0, -1), (4, -1)),
-            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-            ('ALIGN', (0, 2), (4, -2), 'CENTER'),
-            ('ALIGN', (6, 2), (6, -1), 'RIGHT'),
-            ('ALIGN', (5, -1), (5, -1), 'CENTER'),
-        ]
-    else:
-        rows = [
-            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', ''],
-            ['Item', 'Qtd', 'Descrição', 'Valor Total'],
-        ]
-        for item in items:
-            rows.append([str(item.order), str(item.quantity), safe_p(item.description), format_brl(item.total_price)])
-        rows.append(['', '', Paragraph('<b>Total</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)])
-        col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
-        table_style = [
-            ('SPAN', (0, 0), (-1, 0)),
-            ('SPAN', (0, -1), (1, -1)),
-            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-            ('ALIGN', (0, 2), (1, -2), 'CENTER'),
-            ('ALIGN', (3, 2), (3, -1), 'RIGHT'),
-            ('ALIGN', (2, -1), (2, -1), 'CENTER'),
-        ]
+    tables = get_proposal_tables(proposal)
+    multi = len(tables) > 1
+    total_label = 'Subtotal' if multi else 'Total'
+    for tbl_idx, tbl_data in enumerate(tables):
+        if tbl_idx > 0:
+            story.append(Spacer(1, 9))
+        items = tbl_data['items']
+        if tbl_data['has_dimensions_columns']:
+            rows = [
+                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', '', '', '', ''],
+                ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total'],
+            ]
+            for item in items:
+                rows.append([
+                    str(item.order),
+                    format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                    format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                    str(item.quantity),
+                    format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                    safe_p(item.description),
+                    format_brl(item.total_price),
+                ])
+            rows.append(['', '', '', '', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', bold_style)])
+            col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
+            table_style = [
+                ('SPAN', (0, 0), (-1, 0)),
+                ('SPAN', (0, -1), (4, -1)),
+                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                ('ALIGN', (0, 2), (4, -2), 'CENTER'),
+                ('ALIGN', (6, 2), (6, -1), 'RIGHT'),
+                ('ALIGN', (5, -1), (5, -1), 'CENTER'),
+            ]
+        else:
+            rows = [
+                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', ''],
+                ['Item', 'Qtd', 'Descrição', 'Valor Total'],
+            ]
+            for item in items:
+                rows.append([str(item.order), str(item.quantity), safe_p(item.description), format_brl(item.total_price)])
+            rows.append(['', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', bold_style)])
+            col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
+            table_style = [
+                ('SPAN', (0, 0), (-1, 0)),
+                ('SPAN', (0, -1), (1, -1)),
+                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                ('ALIGN', (0, 2), (1, -2), 'CENTER'),
+                ('ALIGN', (3, 2), (3, -1), 'RIGHT'),
+                ('ALIGN', (2, -1), (2, -1), 'CENTER'),
+            ]
 
-    items_table = Table(rows, colWidths=col_widths, repeatRows=2)
-    items_table.setStyle(TableStyle([
-        *table_style,
-        ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
-        ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, -1), 8.5),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
-        ('TOPPADDING', (0, 0), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ('LEFTPADDING', (0, 0), (-1, -1), 5),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
-    ]))
-    story.append(items_table)
+        items_table = Table(rows, colWidths=col_widths, repeatRows=2)
+        items_table.setStyle(TableStyle([
+            *table_style,
+            ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        story.append(items_table)
+
+    if scenarios:
+        story.append(Spacer(1, 10))
+        opt_rows = [
+            [Paragraph('<b>RESUMO DAS OPÇÕES DA PROPOSTA</b>', center_banner_style), '']
+        ]
+        for sc in scenarios:
+            opt_rows.append([
+                Paragraph(f'<b>Opção {sc["index"]}</b> — {xml_escape(sc["label"])}', normal),
+                Paragraph(f'<b>{xml_escape(sc["formatted_total"])}</b>', bold_style),
+            ])
+        opt_tbl = Table(opt_rows, colWidths=[150 * mm, 40 * mm])
+        opt_tbl.setStyle(TableStyle([
+            ('SPAN', (0, 0), (-1, 0)),
+            ('GRID', (0, 0), (-1, -1), 0.7, colors.black),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+            ('ALIGN', (0, 0), (-1, 0), 'CENTER'),
+            ('ALIGN', (1, 1), (1, -1), 'RIGHT'),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story.append(opt_tbl)
+    elif multi:
+        story.append(Spacer(1, 10))
+        grand_tbl = Table(
+            [[Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', bold_style)]],
+            colWidths=[150 * mm, 40 * mm],
+        )
+        grand_tbl.setStyle(TableStyle([
+            ('GRID', (0, 0), (-1, -1), 0.7, colors.black),
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f1f5f9')),
+            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('TOPPADDING', (0, 0), (-1, -1), 6),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+            ('LEFTPADDING', (0, 0), (-1, -1), 6),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story.append(grand_tbl)
+
     story.append(Spacer(1, 34))
 
     sig_table = Table(
@@ -986,12 +1240,27 @@ def _generate_pure_docx_bytes(proposal, company):
             for line in _split_lines(rendered):
                 paragraphs.append((line, False))
 
+    scenarios = get_proposal_option_scenarios(proposal)
+    paragraphs.append(('CONDIÇÃO DE PAGAMENTO', True))
+    if scenarios:
+        paragraphs.append(('1. VALOR DA PROPOSTA:', True))
+        for sc in scenarios:
+            paragraphs.append((f'   {sc["heading_plain"]} {sc["formatted_total"]}.', True))
+        paragraphs.append(('2. FORMA DE PAGAMENTO:', False))
+        paragraphs.append(('   2.1 Parcelado:', False))
+        for sc in scenarios:
+            paragraphs.append((f'      {sc["entry_payment_plain"]}', False))
+        paragraphs.append(('   2.2 Pagamento à vista no ato do aceite:', False))
+        for sc in scenarios:
+            paragraphs.append((f'      {sc["heading_plain"]} {sc["formatted_cash"]}.', False))
+    else:
+        paragraphs.extend([
+            (f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True),
+            ('2. FORMA DE PAGAMENTO:', False),
+            (format_entry_payment_plain(proposal), False),
+            (f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', False),
+        ])
     paragraphs.extend([
-        ('CONDIÇÃO DE PAGAMENTO', True),
-        (f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', True),
-        ('2. FORMA DE PAGAMENTO:', False),
-        (format_entry_payment_plain(proposal), False),
-        (f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.', False),
         (f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}', False),
         (f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}', False),
         (f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.', False),
@@ -1015,29 +1284,6 @@ def _generate_pure_docx_bytes(proposal, company):
         p_xml.append(f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r></w:p>')
     p_xml.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>')
 
-    if proposal.has_dimensions_columns:
-        headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
-        rows_data = [
-            [
-                str(i.order),
-                format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
-                format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
-                str(i.quantity),
-                format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
-                i.description,
-                format_brl(i.total_price),
-            ]
-            for i in proposal.items.all()
-        ]
-        rows_data.append(['', '', '', '', '', 'Total', format_brl(proposal.total_value)])
-    else:
-        headers = ['Item', 'Qtd', 'Descrição', 'Valor Total']
-        rows_data = [
-            [str(i.order), str(i.quantity), i.description, format_brl(i.total_price)]
-            for i in proposal.items.all()
-        ]
-        rows_data.append(['', '', 'Total', format_brl(proposal.total_value)])
-
     def make_row(cells, bold=False):
         rpr = '<w:rPr><w:b/></w:rPr>' if bold else ''
         cells_xml = ''.join(
@@ -1046,16 +1292,64 @@ def _generate_pure_docx_bytes(proposal, company):
         )
         return f'<w:tr>{cells_xml}</w:tr>'
 
-    tbl_xml = (
-        '<w:tbl><w:tblPr><w:tblBorders>'
-        '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
-        '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
-        '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
-        '</w:tblBorders></w:tblPr>'
-        + make_row(headers, bold=True)
-        + ''.join(make_row(r, bold=(idx == len(rows_data) - 1)) for idx, r in enumerate(rows_data))
-        + '</w:tbl>'
-    )
+    tables = get_proposal_tables(proposal)
+    multi = len(tables) > 1
+    total_label = 'Subtotal' if multi else 'Total'
+    tables_xml = []
+    for tbl_data in tables:
+        if tbl_data['has_dimensions_columns']:
+            headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
+            rows_data = [
+                [
+                    str(i.order),
+                    format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
+                    format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
+                    str(i.quantity),
+                    format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                    i.description,
+                    format_brl(i.total_price),
+                ]
+                for i in tbl_data['items']
+            ]
+            rows_data.append(['', '', '', '', '', total_label, format_brl(tbl_data['subtotal'])])
+        else:
+            headers = ['Item', 'Qtd', 'Descrição', 'Valor Total']
+            rows_data = [
+                [str(i.order), str(i.quantity), i.description, format_brl(i.total_price)]
+                for i in tbl_data['items']
+            ]
+            rows_data.append(['', '', total_label, format_brl(tbl_data['subtotal'])])
+
+        tables_xml.append(
+            f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{xml_escape(tbl_data["title"])}</w:t></w:r></w:p>'
+            + '<w:tbl><w:tblPr><w:tblBorders>'
+            '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
+            '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
+            '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
+            '</w:tblBorders></w:tblPr>'
+            + make_row(headers, bold=True)
+            + ''.join(make_row(r, bold=(idx == len(rows_data) - 1)) for idx, r in enumerate(rows_data))
+            + '</w:tbl>'
+        )
+    if scenarios:
+        tables_xml.append(
+            '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">RESUMO DAS OPÇÕES DA PROPOSTA</w:t></w:r></w:p>'
+            + '<w:tbl><w:tblPr><w:tblBorders>'
+            '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
+            '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
+            '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
+            '</w:tblBorders></w:tblPr>'
+            + ''.join(
+                make_row([f'Opção {sc["index"]} — {sc["label"]}', sc['formatted_total']], bold=True)
+                for sc in scenarios
+            )
+            + '</w:tbl>'
+        )
+    elif multi:
+        tables_xml.append(
+            f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TOTAL GERAL: {xml_escape(format_brl(proposal.total_value))}</w:t></w:r></w:p>'
+        )
+    tbl_xml = ''.join(tables_xml)
 
     sig_xml = (
         f'<w:p><w:r><w:t xml:space="preserve">_________________________                    _________________________</w:t></w:r></w:p>'
@@ -1228,22 +1522,96 @@ def generate_proposal_docx(proposal, company):
             p.add_run(text)
         return p
 
-    p_val = add_pay_p()
-    p_val.add_run('1. VALOR DA PROPOSTA: ')
-    p_val.add_run(f'{format_brl(proposal.total_value)}.').bold = True
+    def add_scenario_heading_runs(p, sc):
+        r_opt = p.add_run(f'OPÇÃO {sc["index"]}')
+        r_opt.bold = True
+        r_opt.underline = True
+        base_upper = (sc.get('base_label') or '').upper()
+        opt_upper = (sc.get('option_title') or '').upper()
+        if base_upper:
+            r_open = p.add_run(f' - {base_upper} + ')
+            r_open.underline = True
+        else:
+            r_open = p.add_run(' - ')
+            r_open.underline = True
+        r_var = p.add_run(opt_upper)
+        r_var.bold = True
+        r_var.underline = True
+        r_close = p.add_run(':')
+        r_close.underline = True
 
-    add_pay_p('2. FORMA DE PAGAMENTO:')
-    add_pay_p(
-        format_entry_payment_plain(proposal),
-        indent=6,
-    )
-    add_pay_p(
-        f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.',
-        indent=6,
-    )
+    scenarios = get_proposal_option_scenarios(proposal)
+    if scenarios:
+        p_val = add_pay_p('1. VALOR DA PROPOSTA:')
+        for sc in scenarios:
+            p_sc = add_pay_p(indent=6)
+            add_scenario_heading_runs(p_sc, sc)
+            p_sc.add_run(f' {sc["formatted_total"]}.').bold = True
+
+        p_fp = add_pay_p('2. FORMA DE PAGAMENTO:')
+        p_fp.paragraph_format.space_before = Pt(1.5)
+        add_pay_p('2.1 Parcelado:', indent=6)
+        pct_val = proposal.entry_percent if proposal.entry_percent is not None else Decimal('50')
+        installments = max(1, int(proposal.installments_count or 1))
+        pct_txt = format_decimal_ptbr(pct_val, 0)
+        is_half = pct_val == Decimal('50')
+        for sc in scenarios:
+            p_ep = add_pay_p(indent=10)
+            add_scenario_heading_runs(p_ep, sc)
+            if pct_val <= 0:
+                vez_word = 'vez' if installments == 1 else 'vezes'
+                p_ep.add_run(' Pagamento parcelado em ')
+                p_ep.add_run(str(installments)).bold = True
+                p_ep.add_run(f' {vez_word} no valor de ')
+                p_ep.add_run(sc['formatted_installment']).bold = True
+                p_ep.add_run('.')
+            else:
+                p_ep.add_run(' Entrada de ')
+                p_ep.add_run(f'{pct_txt}%').bold = True
+                p_ep.add_run(' no ato do aceite no valor de ')
+                p_ep.add_run(sc['formatted_entry']).bold = True
+                if installments > 1:
+                    if is_half:
+                        p_ep.add_run(' e restante dividido em ')
+                    else:
+                        p_ep.add_run(' e restante (')
+                        p_ep.add_run(sc['formatted_remaining']).bold = True
+                        p_ep.add_run(') dividido em ')
+                    p_ep.add_run(f'{installments}x').bold = True
+                    p_ep.add_run(' de ')
+                    p_ep.add_run(sc['formatted_installment']).bold = True
+                    p_ep.add_run('.')
+                elif is_half:
+                    p_ep.add_run(' e restante na entrega.')
+                else:
+                    p_ep.add_run(' e restante (')
+                    p_ep.add_run(sc['formatted_remaining']).bold = True
+                    p_ep.add_run(') na entrega.')
+        p_av = add_pay_p('2.2 Pagamento à vista no ato do aceite:', indent=6)
+        p_av.paragraph_format.space_before = Pt(1.5)
+        for sc in scenarios:
+            p_c = add_pay_p(indent=10)
+            add_scenario_heading_runs(p_c, sc)
+            p_c.add_run(f' {sc["formatted_cash"]}.').bold = True
+    else:
+        p_val = add_pay_p()
+        p_val.add_run('1. VALOR DA PROPOSTA: ')
+        p_val.add_run(f'{format_brl(proposal.total_value)}.').bold = True
+
+        add_pay_p('2. FORMA DE PAGAMENTO:')
+        add_pay_p(
+            format_entry_payment_plain(proposal),
+            indent=6,
+        )
+        add_pay_p(
+            f'2.2 Pagamento à vista no ato do aceite no valor de {format_brl(proposal.cash_value)}.',
+            indent=6,
+        )
     add_pay_p(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
-    add_pay_p(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
-    add_pay_p(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
+    p_inst = add_pay_p(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
+    p_inst.paragraph_format.space_before = Pt(1.5)
+    p_val_days = add_pay_p(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
+    p_val_days.paragraph_format.space_before = Pt(1.5)
 
     notes = render_proposal_text(proposal.important_notes, proposal, company)
     if notes:
@@ -1279,51 +1647,81 @@ def generate_proposal_docx(proposal, company):
             ro_line.font.size = Pt(9.5)
 
     doc.add_page_break()
-    items = list(proposal.items.all())
-    cols = 7 if proposal.has_dimensions_columns else 4
-    tbl = doc.add_table(rows=2, cols=cols)
-    tbl.style = 'Table Grid'
-    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tables = get_proposal_tables(proposal)
+    multi = len(tables) > 1
+    total_label = 'Subtotal' if multi else 'Total'
+    for tbl_idx, tbl_data in enumerate(tables):
+        if tbl_idx > 0:
+            doc.add_paragraph('')
+        items = tbl_data['items']
+        cols = 7 if tbl_data['has_dimensions_columns'] else 4
+        tbl = doc.add_table(rows=2, cols=cols)
+        tbl.style = 'Table Grid'
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
-    title_cell = tbl.rows[0].cells[0]
-    title_cell.merge(tbl.rows[0].cells[-1])
-    tp = title_cell.paragraphs[0]
-    tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    tp.add_run(proposal.table_title).bold = True
+        title_cell = tbl.rows[0].cells[0]
+        title_cell.merge(tbl.rows[0].cells[-1])
+        tp = title_cell.paragraphs[0]
+        tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        tp.add_run(tbl_data['title']).bold = True
 
-    headers = (
-        ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
-        if proposal.has_dimensions_columns
-        else ['Item', 'Qtd', 'Descrição', 'Valor Total']
-    )
-    for idx, h in enumerate(headers):
-        cp = tbl.rows[1].cells[idx].paragraphs[0]
-        cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        cp.add_run(h).bold = True
+        headers = (
+            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'Valor Total']
+            if tbl_data['has_dimensions_columns']
+            else ['Item', 'Qtd', 'Descrição', 'Valor Total']
+        )
+        for idx, h in enumerate(headers):
+            cp = tbl.rows[1].cells[idx].paragraphs[0]
+            cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            cp.add_run(h).bold = True
 
-    for item in items:
-        row_cells = tbl.add_row().cells
-        if proposal.has_dimensions_columns:
-            vals = [
-                str(item.order),
-                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-                str(item.quantity),
-                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                item.description,
-                format_brl(item.total_price),
-            ]
-        else:
-            vals = [str(item.order), str(item.quantity), item.description, format_brl(item.total_price)]
-        for idx, v in enumerate(vals):
-            row_cells[idx].text = v
+        for item in items:
+            row_cells = tbl.add_row().cells
+            if tbl_data['has_dimensions_columns']:
+                vals = [
+                    str(item.order),
+                    format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                    format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                    str(item.quantity),
+                    format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                    item.description,
+                    format_brl(item.total_price),
+                ]
+            else:
+                vals = [str(item.order), str(item.quantity), item.description, format_brl(item.total_price)]
+            for idx, v in enumerate(vals):
+                row_cells[idx].text = v
 
-    total_cells = tbl.add_row().cells
-    total_cells[0].merge(total_cells[cols - 3])
-    total_cells[cols - 2].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
-    total_cells[cols - 2].paragraphs[0].add_run('Total').bold = True
-    total_cells[cols - 1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    total_cells[cols - 1].paragraphs[0].add_run(format_brl(proposal.total_value)).bold = True
+        total_cells = tbl.add_row().cells
+        total_cells[0].merge(total_cells[cols - 3])
+        total_cells[cols - 2].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+        total_cells[cols - 2].paragraphs[0].add_run(total_label).bold = True
+        total_cells[cols - 1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        total_cells[cols - 1].paragraphs[0].add_run(format_brl(tbl_data['subtotal'])).bold = True
+
+    if scenarios:
+        doc.add_paragraph('')
+        opt_tbl = doc.add_table(rows=1 + len(scenarios), cols=2)
+        opt_tbl.style = 'Table Grid'
+        opt_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        hdr_cell = opt_tbl.rows[0].cells[0]
+        hdr_cell.merge(opt_tbl.rows[0].cells[1])
+        hp = hdr_cell.paragraphs[0]
+        hp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        hp.add_run('RESUMO DAS OPÇÕES DA PROPOSTA').bold = True
+        for row_idx, sc in enumerate(scenarios, start=1):
+            c0, c1 = opt_tbl.rows[row_idx].cells
+            p0 = c0.paragraphs[0]
+            p0.add_run(f'Opção {sc["index"]} — ').bold = True
+            p0.add_run(sc['label'])
+            p1 = c1.paragraphs[0]
+            p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p1.add_run(sc['formatted_total']).bold = True
+    elif multi:
+        p_gt = doc.add_paragraph()
+        p_gt.paragraph_format.space_before = Pt(6)
+        p_gt.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p_gt.add_run(f'TOTAL GERAL: {format_brl(proposal.total_value)}').bold = True
 
     doc.add_paragraph('')
     sig_tbl = doc.add_table(rows=1, cols=3)
@@ -1412,19 +1810,22 @@ def _generate_pure_service_order_pdf_bytes(proposal, company):
     draw_line(f'PRAZO DE INSTALAÇÃO: {format_installation_deadline_text(proposal)}', size=10)
     y -= 6
 
-    draw_line(proposal.table_title.upper(), bold=True, size=11)
-    for item in proposal.items.all():
-        if proposal.has_dimensions_columns:
-            dims = (
-                f'Larg: {format_decimal_ptbr(item.width, 3)} | '
-                f'Alt: {format_decimal_ptbr(item.height, 3)} | '
-                f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
-            )
-            draw_line(f'Item {item.order} ({dims})', bold=True, size=9)
-        else:
-            draw_line(f'Item {item.order} (Qtd: {item.quantity})', bold=True, size=9)
-        draw_wrapped(item.description, size=9, x=60, max_chars=86)
-        y -= 2
+    for tbl_idx, tbl_data in enumerate(get_proposal_tables(proposal)):
+        if tbl_idx > 0:
+            y -= 8
+        draw_line(tbl_data['title'].upper(), bold=True, size=11)
+        for item in tbl_data['items']:
+            if tbl_data['has_dimensions_columns']:
+                dims = (
+                    f'Larg: {format_decimal_ptbr(item.width, 3)} | '
+                    f'Alt: {format_decimal_ptbr(item.height, 3)} | '
+                    f'Qtd: {item.quantity} | m²: {format_decimal_ptbr(item.area_m2, 2)}'
+                )
+                draw_line(f'Item {item.order} ({dims})', bold=True, size=9)
+            else:
+                draw_line(f'Item {item.order} (Qtd: {item.quantity})', bold=True, size=9)
+            draw_wrapped(item.description, size=9, x=60, max_chars=86)
+            y -= 2
 
     if current_ops:
         pages.append('\n'.join(current_ops))
@@ -1660,56 +2061,59 @@ def generate_service_order_pdf(proposal, company):
     story.append(meta_table)
     story.append(Spacer(1, 8))
 
-    items = list(proposal.items.all())
-    if proposal.has_dimensions_columns:
-        rows = [
-            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', '', '', '', ''],
-            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS'],
-        ]
-        for item in items:
-            rows.append([
-                str(item.order),
-                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-                str(item.quantity),
-                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                safe_p(item.description),
-                '',
-            ])
-        col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
-        table_style = [
-            ('SPAN', (0, 0), (-1, 0)),
-            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-            ('ALIGN', (0, 2), (4, -1), 'CENTER'),
-        ]
-    else:
-        rows = [
-            [Paragraph(f'<b>{xml_escape(proposal.table_title)}</b>', center_banner_style), '', '', ''],
-            ['Item', 'Qtd', 'Descrição', 'OBS'],
-        ]
-        for item in items:
-            rows.append([str(item.order), str(item.quantity), safe_p(item.description), ''])
-        col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
-        table_style = [
-            ('SPAN', (0, 0), (-1, 0)),
-            ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-            ('ALIGN', (0, 2), (1, -1), 'CENTER'),
-        ]
+    for tbl_idx, tbl_data in enumerate(get_proposal_tables(proposal)):
+        if tbl_idx > 0:
+            story.append(Spacer(1, 10))
+        items = tbl_data['items']
+        if tbl_data['has_dimensions_columns']:
+            rows = [
+                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', '', '', '', ''],
+                ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS'],
+            ]
+            for item in items:
+                rows.append([
+                    str(item.order),
+                    format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                    format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                    str(item.quantity),
+                    format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                    safe_p(item.description),
+                    '',
+                ])
+            col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
+            table_style = [
+                ('SPAN', (0, 0), (-1, 0)),
+                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                ('ALIGN', (0, 2), (4, -1), 'CENTER'),
+            ]
+        else:
+            rows = [
+                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', ''],
+                ['Item', 'Qtd', 'Descrição', 'OBS'],
+            ]
+            for item in items:
+                rows.append([str(item.order), str(item.quantity), safe_p(item.description), ''])
+            col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
+            table_style = [
+                ('SPAN', (0, 0), (-1, 0)),
+                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                ('ALIGN', (0, 2), (1, -1), 'CENTER'),
+            ]
 
-    items_table = Table(rows, colWidths=col_widths, repeatRows=2)
-    items_table.setStyle(TableStyle([
-        *table_style,
-        ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
-        ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
-        ('FONTSIZE', (0, 0), (-1, -1), 8.5),
-        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
-        ('TOPPADDING', (0, 0), (-1, -1), 5),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 5),
-        ('LEFTPADDING', (0, 0), (-1, -1), 5),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 5),
-    ]))
-    story.append(items_table)
+        items_table = Table(rows, colWidths=col_widths, repeatRows=2)
+        items_table.setStyle(TableStyle([
+            *table_style,
+            ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+            ('FONTNAME', (0, 1), (-1, 1), 'Helvetica-Bold'),
+            ('FONTSIZE', (0, 0), (-1, -1), 8.5),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+            ('TOPPADDING', (0, 0), (-1, -1), 3),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+            ('LEFTPADDING', (0, 0), (-1, -1), 5),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        ]))
+        story.append(items_table)
 
     doc.build(story, canvasmaker=_OSNumberedCanvas)
     return buf.getvalue()
@@ -1747,27 +2151,6 @@ def _generate_pure_service_order_docx_bytes(proposal, company):
         rpr = '<w:rPr><w:b/></w:rPr>' if is_bold else ''
         p_xml.append(f'<w:p><w:r>{rpr}<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r></w:p>')
 
-    if proposal.has_dimensions_columns:
-        headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
-        rows_data = [
-            [
-                str(i.order),
-                format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
-                format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
-                str(i.quantity),
-                format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
-                i.description,
-                '',
-            ]
-            for i in proposal.items.all()
-        ]
-    else:
-        headers = ['Item', 'Qtd', 'Descrição', 'OBS']
-        rows_data = [
-            [str(i.order), str(i.quantity), i.description, '']
-            for i in proposal.items.all()
-        ]
-
     def make_row(cells, bold=False):
         rpr = '<w:rPr><w:b/></w:rPr>' if bold else ''
         cells_xml = ''.join(
@@ -1776,16 +2159,41 @@ def _generate_pure_service_order_docx_bytes(proposal, company):
         )
         return f'<w:tr>{cells_xml}</w:tr>'
 
-    tbl_xml = (
-        '<w:tbl><w:tblPr><w:tblBorders>'
-        '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
-        '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
-        '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
-        '</w:tblBorders></w:tblPr>'
-        + make_row(headers, bold=True)
-        + ''.join(make_row(r) for r in rows_data)
-        + '</w:tbl>'
-    )
+    os_tables_xml = []
+    for tbl_data in get_proposal_tables(proposal):
+        if tbl_data['has_dimensions_columns']:
+            headers = ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
+            rows_data = [
+                [
+                    str(i.order),
+                    format_decimal_ptbr(i.width, 3) if i.width is not None else '-',
+                    format_decimal_ptbr(i.height, 3) if i.height is not None else '-',
+                    str(i.quantity),
+                    format_decimal_ptbr(i.area_m2, 2) if i.area_m2 is not None else '-',
+                    i.description,
+                    '',
+                ]
+                for i in tbl_data['items']
+            ]
+        else:
+            headers = ['Item', 'Qtd', 'Descrição', 'OBS']
+            rows_data = [
+                [str(i.order), str(i.quantity), i.description, '']
+                for i in tbl_data['items']
+            ]
+
+        os_tables_xml.append(
+            f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{xml_escape(tbl_data["title"])}</w:t></w:r></w:p>'
+            + '<w:tbl><w:tblPr><w:tblBorders>'
+            '<w:top w:val="single" w:sz="4"/><w:left w:val="single" w:sz="4"/>'
+            '<w:bottom w:val="single" w:sz="4"/><w:right w:val="single" w:sz="4"/>'
+            '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
+            '</w:tblBorders></w:tblPr>'
+            + make_row(headers, bold=True)
+            + ''.join(make_row(r) for r in rows_data)
+            + '</w:tbl>'
+        )
+    tbl_xml = ''.join(os_tables_xml)
 
     document_xml = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1929,44 +2337,47 @@ def generate_service_order_docx(proposal, company):
 
     doc.add_paragraph('')
 
-    items = list(proposal.items.all())
-    cols = 7 if proposal.has_dimensions_columns else 4
-    tbl = doc.add_table(rows=2, cols=cols)
-    tbl.style = 'Table Grid'
-    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for tbl_idx, tbl_data in enumerate(get_proposal_tables(proposal)):
+        if tbl_idx > 0:
+            doc.add_paragraph('')
+        items = tbl_data['items']
+        cols = 7 if tbl_data['has_dimensions_columns'] else 4
+        tbl = doc.add_table(rows=2, cols=cols)
+        tbl.style = 'Table Grid'
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
 
-    title_cell = tbl.rows[0].cells[0]
-    title_cell.merge(tbl.rows[0].cells[-1])
-    tp = title_cell.paragraphs[0]
-    tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    tp.add_run(proposal.table_title).bold = True
+        title_cell = tbl.rows[0].cells[0]
+        title_cell.merge(tbl.rows[0].cells[-1])
+        tp = title_cell.paragraphs[0]
+        tp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        tp.add_run(tbl_data['title']).bold = True
 
-    headers = (
-        ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
-        if proposal.has_dimensions_columns
-        else ['Item', 'Qtd', 'Descrição', 'OBS']
-    )
-    for idx, h in enumerate(headers):
-        cp = tbl.rows[1].cells[idx].paragraphs[0]
-        cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        cp.add_run(h).bold = True
+        headers = (
+            ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS']
+            if tbl_data['has_dimensions_columns']
+            else ['Item', 'Qtd', 'Descrição', 'OBS']
+        )
+        for idx, h in enumerate(headers):
+            cp = tbl.rows[1].cells[idx].paragraphs[0]
+            cp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            cp.add_run(h).bold = True
 
-    for item in items:
-        row_cells = tbl.add_row().cells
-        if proposal.has_dimensions_columns:
-            vals = [
-                str(item.order),
-                format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-                format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-                str(item.quantity),
-                format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                item.description,
-                '',
-            ]
-        else:
-            vals = [str(item.order), str(item.quantity), item.description, '']
-        for idx, v in enumerate(vals):
-            row_cells[idx].text = v
+        for item in items:
+            row_cells = tbl.add_row().cells
+            if tbl_data['has_dimensions_columns']:
+                vals = [
+                    str(item.order),
+                    format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                    format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                    str(item.quantity),
+                    format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                    item.description,
+                    '',
+                ]
+            else:
+                vals = [str(item.order), str(item.quantity), item.description, '']
+            for idx, v in enumerate(vals):
+                row_cells[idx].text = v
 
     buf = io.BytesIO()
     doc.save(buf)

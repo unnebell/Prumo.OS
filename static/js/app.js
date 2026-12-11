@@ -24,10 +24,9 @@
     themeForm.addEventListener('change', updatePreviewTheme);
   }
 
-  // Tabela dinâmica de itens da Proposta + cálculo de m² e totais
-  const itemsBody = document.getElementById('proposal-items-body');
-  const addItemBtn = document.getElementById('add-proposal-item-btn');
-  const dimToggle = document.querySelector('[name="has_dimensions_columns"]');
+  // Gerenciador dinâmico de múltiplas tabelas e itens da Proposta + cálculo de m² e totais
+  const tablesContainer = document.getElementById('proposal-tables-container');
+  const addTableBtn = document.getElementById('add-proposal-table-btn');
 
   function parseBrNumber(raw) {
     if (!raw) return 0;
@@ -183,7 +182,9 @@
     const instPreview = document.getElementById('installation-date-preview');
     if (!valPreview && !matPreview && !instPreview) return;
 
-    const issueVal = document.querySelector('[name="issue_date"]')?.value;
+    const paymentForm = document.getElementById('proposal-payment-form');
+    const issueVal =
+      document.querySelector('[name="issue_date"]')?.value || paymentForm?.dataset.issueDate;
     const valDays = Math.max(0, parseInt(document.querySelector('[name="validity_days"]')?.value || '0', 10) || 0);
     const matDays = Math.max(0, parseInt(document.querySelector('[name="material_deadline_days"]')?.value || '0', 10) || 0);
     const instDays = Math.max(0, parseInt(document.querySelector('[name="installation_deadline_days"]')?.value || '0', 10) || 0);
@@ -700,98 +701,203 @@
     return Math.ceil(Math.round(Math.max(0, val) * 1e6) / 1e6);
   }
 
-  function recalculateProposal(changedTarget) {
-    if (!itemsBody) return;
-    let grandTotal = 0;
-    let grandArea = 0;
-    itemsBody.querySelectorAll('tr').forEach(function (tr, idx) {
-      const orderInput = tr.querySelector('[name="item_order[]"]');
-      if (orderInput && !orderInput.value) orderInput.value = idx + 1;
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
 
-      const widthInput = tr.querySelector('[name="item_width[]"]');
-      const heightInput = tr.querySelector('[name="item_height[]"]');
-      const qtyInput = tr.querySelector('[name="item_qty[]"]');
-
-      const w = parseBrNumber(widthInput?.value);
-      const h = parseBrNumber(heightInput?.value);
-      const q = Math.max(1, parseInt(qtyInput?.value || '1', 10) || 1);
-      const area = (w > 0 && h > 0) ? Math.round(w * h * q * 100) / 100 : 0;
-      const areaCell = tr.querySelector('.item-area-display');
-      if (areaCell) {
-        areaCell.textContent = area > 0 ? formatBr(area) : '-';
-      }
-
-      const unitInput = tr.querySelector('[name="item_price_m2[]"]');
-      const priceInput = tr.querySelector('[name="item_price[]"]');
-      const isDimOrQty = Boolean(
-        changedTarget &&
-          (changedTarget === widthInput || changedTarget === heightInput || changedTarget === qtyInput)
-      );
-
-      if (unitInput && priceInput) {
-        if (changedTarget === unitInput) {
-          tr.dataset.priceSource = 'unit';
-          if (area > 0) {
-            const unitVal = parseBrNumber(unitInput.value);
-            priceInput.value = unitInput.value.trim()
-              ? formatBr(roundUpPrice(unitVal * area))
-              : '';
-          }
-        } else if (changedTarget === priceInput) {
-          tr.dataset.priceSource = 'total';
-          if (area > 0) {
-            const totalVal = parseBrNumber(priceInput.value);
-            unitInput.value = (priceInput.value.trim() && totalVal > 0)
-              ? formatBr(totalVal / area)
-              : '';
-          } else {
-            unitInput.value = '';
-          }
-        } else if (isDimOrQty) {
-          if (area > 0 && unitInput.value.trim() !== '') {
-            const unitVal = parseBrNumber(unitInput.value);
-            if (unitVal > 0) {
-              priceInput.value = formatBr(roundUpPrice(unitVal * area));
-            }
-          }
-        } else if (tr.dataset.priceSource === 'unit' && unitInput.value.trim() !== '') {
-          if (area > 0) {
-            const unitVal = parseBrNumber(unitInput.value);
-            priceInput.value = formatBr(roundUpPrice(unitVal * area));
-          }
-        } else if (document.activeElement !== unitInput) {
-          const totalVal = parseBrNumber(priceInput.value);
-          unitInput.value = (area > 0 && totalVal > 0) ? formatBr(totalVal / area) : '';
-        }
-      }
-
-      grandTotal += parseBrNumber(priceInput?.value);
-      grandArea += area;
-    });
-
-    const rawEntryPct = document.querySelector('[name="entry_percent"]')?.value;
+  function getPaymentParams() {
+    const rawEntryPct =
+      document.querySelector('[name="entry_percent"]')?.value ?? tablesContainer?.dataset.entryPercent;
     const entryPct = rawEntryPct !== undefined && rawEntryPct !== ''
       ? Math.max(0, Math.min(100, parseInt(rawEntryPct, 10) || 0))
       : 50;
-    const installments = Math.max(1, parseInt(document.querySelector('[name="installments_count"]')?.value || '1', 10) || 1);
-    const rawDiscPct = document.querySelector('[name="cash_discount_percent"]')?.value;
+    const rawInst =
+      document.querySelector('[name="installments_count"]')?.value ?? tablesContainer?.dataset.installments;
+    const installments = Math.max(1, parseInt(rawInst || '1', 10) || 1);
+    const rawDiscPct =
+      document.querySelector('[name="cash_discount_percent"]')?.value ?? tablesContainer?.dataset.cashDiscount;
     const discPct = rawDiscPct !== undefined && rawDiscPct !== ''
       ? Math.max(0, Math.min(100, parseInt(rawDiscPct, 10) || 0))
       : 5;
-    const customCashRaw = document.querySelector('[name="custom_cash_value"]')?.value;
+    const customCashEl = document.querySelector('[name="custom_cash_value"]');
+    const customCashRaw = customCashEl ? customCashEl.value : tablesContainer?.dataset.customCash;
+    return { entryPct, installments, discPct, customCashRaw };
+  }
+
+  function recalculateProposal(changedTarget) {
+    if (!tablesContainer) return;
+    let grandTotal = 0;
+    const tableSummaries = [];
+
+    tablesContainer.querySelectorAll('.proposal-table-card').forEach(function (card, cardIdx) {
+      let tableTotal = 0;
+      card.querySelectorAll('.proposal-items-body tr').forEach(function (tr, idx) {
+        const orderInput = tr.querySelector('[name="item_order[]"]');
+        if (orderInput && !orderInput.value) orderInput.value = idx + 1;
+
+        const widthInput = tr.querySelector('[name="item_width[]"]');
+        const heightInput = tr.querySelector('[name="item_height[]"]');
+        const qtyInput = tr.querySelector('[name="item_qty[]"]');
+
+        const w = parseBrNumber(widthInput?.value);
+        const h = parseBrNumber(heightInput?.value);
+        const q = Math.max(1, parseInt(qtyInput?.value || '1', 10) || 1);
+        const area = (w > 0 && h > 0) ? Math.round(w * h * q * 100) / 100 : 0;
+        const areaCell = tr.querySelector('.item-area-display');
+        if (areaCell) {
+          areaCell.textContent = area > 0 ? formatBr(area) : '-';
+        }
+
+        const unitInput = tr.querySelector('[name="item_price_m2[]"]');
+        const priceInput = tr.querySelector('[name="item_price[]"]');
+        const isDimOrQty = Boolean(
+          changedTarget &&
+            (changedTarget === widthInput || changedTarget === heightInput || changedTarget === qtyInput)
+        );
+
+        if (unitInput && priceInput) {
+          if (changedTarget === unitInput) {
+            tr.dataset.priceSource = 'unit';
+            if (area > 0) {
+              const unitVal = parseBrNumber(unitInput.value);
+              priceInput.value = unitInput.value.trim()
+                ? formatBr(roundUpPrice(unitVal * area))
+                : '';
+            }
+          } else if (changedTarget === priceInput) {
+            tr.dataset.priceSource = 'total';
+            if (area > 0) {
+              const totalVal = parseBrNumber(priceInput.value);
+              unitInput.value = (priceInput.value.trim() && totalVal > 0)
+                ? formatBr(totalVal / area)
+                : '';
+            } else {
+              unitInput.value = '';
+            }
+          } else if (isDimOrQty) {
+            if (area > 0 && unitInput.value.trim() !== '') {
+              const unitVal = parseBrNumber(unitInput.value);
+              if (unitVal > 0) {
+                priceInput.value = formatBr(roundUpPrice(unitVal * area));
+              }
+            }
+          } else if (tr.dataset.priceSource === 'unit' && unitInput.value.trim() !== '') {
+            if (area > 0) {
+              const unitVal = parseBrNumber(unitInput.value);
+              priceInput.value = formatBr(roundUpPrice(unitVal * area));
+            }
+          } else if (document.activeElement !== unitInput) {
+            const totalVal = parseBrNumber(priceInput.value);
+            unitInput.value = (area > 0 && totalVal > 0) ? formatBr(totalVal / area) : '';
+          }
+        }
+
+        tableTotal += parseBrNumber(priceInput?.value);
+      });
+
+      const subEl = card.querySelector('.table-subtotal-display');
+      if (subEl) subEl.textContent = 'R$ ' + formatBr(tableTotal);
+      const tTitle = card.querySelector('[name="table_title[]"]')?.value?.trim() || `Tabela ${cardIdx + 1}`;
+      const tRole = card.querySelector('.table-role-select')?.value === 'option' ? 'option' : 'main';
+      tableSummaries.push({ title: tTitle, role: tRole, subtotal: tableTotal });
+      grandTotal += tableTotal;
+    });
+
+    updateTablesSummaryDisplay(tableSummaries, grandTotal);
+  }
+
+  function updateTablesSummaryDisplay(tableSummaries, grandTotal) {
+    const optionTables = tableSummaries.filter((t) => t.role === 'option');
+    const mainTables = tableSummaries.filter((t) => t.role !== 'option');
+    const panel = document.getElementById('options-summary-panel');
+    const defaultSticky = document.getElementById('sticky-default-totals');
+    const optionsSticky = document.getElementById('sticky-options-totals');
+
+    if (optionTables.length === 0) {
+      if (panel) {
+        panel.style.display = 'none';
+        panel.innerHTML = '';
+      }
+      if (defaultSticky) defaultSticky.style.display = '';
+      if (optionsSticky) {
+        optionsSticky.style.display = 'none';
+        optionsSticky.innerHTML = '';
+      }
+      updatePaymentSummaryDisplay(grandTotal);
+      return;
+    }
+
+    const baseTotal = mainTables.reduce((acc, t) => acc + t.subtotal, 0);
+    const baseLabel = mainTables.map((t) => t.title).join(' + ');
+    const { entryPct, installments, discPct } = getPaymentParams();
+
+    const rowsHtml = optionTables
+      .map((opt, idx) => {
+        const scTotal = baseTotal + opt.subtotal;
+        const scLabel = baseLabel ? `${baseLabel} + ${opt.title}` : opt.title;
+        const entryVal = scTotal * (entryPct / 100);
+        const remVal = Math.max(0, scTotal - entryVal);
+        const cashVal = Math.max(0, scTotal * (1 - Math.min(100, discPct) / 100));
+        const entryText = entryPct <= 0
+          ? `${installments}x de R$ ${formatBr(scTotal / installments)}`
+          : installments > 1
+            ? `R$ ${formatBr(entryVal)} (+ ${installments}x de R$ ${formatBr(remVal / installments)})`
+            : `R$ ${formatBr(entryVal)}`;
+
+        return `
+          <div class="options-summary-row">
+            <div class="options-summary-title">
+              <span class="options-summary-badge">Opção ${idx + 1}</span>
+              <span>${escapeHtml(scLabel)}</span>
+            </div>
+            <div class="options-summary-values">
+              <strong>R$ ${formatBr(scTotal)}</strong>
+              <span class="options-summary-sub">Entrada: ${escapeHtml(entryText)}</span>
+              <span class="options-summary-sub">À Vista: R$ ${formatBr(cashVal)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    if (panel) {
+      panel.innerHTML = `
+        <div class="options-summary-header">
+          <strong>Resumo das Opções (Tabela Principal + Variações)</strong>
+          <span>Estes cenários serão exibidos automaticamente na proposta e nos arquivos PDF/Word.</span>
+        </div>
+        <div class="options-summary-list">${rowsHtml}</div>
+      `;
+      panel.style.display = '';
+    }
+
+    if (defaultSticky) defaultSticky.style.display = 'none';
+    if (optionsSticky) {
+      optionsSticky.innerHTML = optionTables
+        .map((opt, idx) => {
+          const scTotal = baseTotal + opt.subtotal;
+          return `<div title="${escapeHtml(opt.title)}">Opção ${idx + 1}: <strong>R$ ${formatBr(scTotal)}</strong></div>`;
+        })
+        .join('');
+      optionsSticky.style.display = '';
+    }
+  }
+
+  function updatePaymentSummaryDisplay(grandTotal) {
+    const { entryPct, installments, discPct, customCashRaw } = getPaymentParams();
 
     const entryVal = grandTotal * (entryPct / 100);
     const remVal = Math.max(0, grandTotal - entryVal);
 
     const totalEl = document.getElementById('live-total-display');
-    const avgM2El = document.getElementById('live-avg-m2-display');
     const entryLabelEl = document.getElementById('live-entry-label');
     const entryEl = document.getElementById('live-entry-display');
     const cashEl = document.getElementById('live-cash-display');
     if (totalEl) totalEl.textContent = 'R$ ' + formatBr(grandTotal);
-    if (avgM2El) {
-      avgM2El.textContent = (grandArea > 0 && grandTotal > 0) ? 'R$ ' + formatBr(grandTotal / grandArea) : '-';
-    }
     if (entryEl) {
       if (entryPct <= 0) {
         if (entryLabelEl) entryLabelEl.textContent = 'Parcelado:';
@@ -812,19 +918,35 @@
     }
   }
 
-  function toggleDimensionColumns() {
-    if (!dimToggle) return;
-    const show = dimToggle.checked;
-    document.querySelectorAll('.dim-col').forEach(function (el) {
+  function toggleCardDimensionColumns(card) {
+    if (!card) return;
+    const toggle = card.querySelector('.table-dims-toggle');
+    const hidden = card.querySelector('.table-has-dims-hidden');
+    const show = toggle ? toggle.checked : true;
+    if (hidden) hidden.value = show ? '1' : '0';
+    card.querySelectorAll('.dim-col').forEach(function (el) {
       el.style.display = show ? '' : 'none';
     });
   }
 
-  function createProposalItemRow(itemData) {
-    const nextOrder = itemData?.order ?? (itemsBody.querySelectorAll('tr').length + 1);
+  function updateRemoveTableButtons() {
+    if (!tablesContainer) return;
+    const cards = tablesContainer.querySelectorAll('.proposal-table-card');
+    const canRemove = cards.length > 1;
+    cards.forEach(function (card) {
+      const btn = card.querySelector('.remove-table-btn');
+      if (btn) btn.style.display = canRemove ? '' : 'none';
+    });
+  }
+
+  function createProposalItemRow(tableKey, tbody, itemData) {
+    const nextOrder = itemData?.order ?? (tbody.querySelectorAll('tr').length + 1);
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td class="col-item"><input type="text" class="input-inline" name="item_order[]" value="${nextOrder}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off"></td>
+      <td class="col-item">
+        <input type="hidden" name="item_table_key[]" value="${tableKey}">
+        <input type="text" class="input-inline" name="item_order[]" value="${nextOrder}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off">
+      </td>
       <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
       <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
       <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="${itemData?.quantity ?? 1}" min="1" step="1" autocomplete="off"></td>
@@ -843,10 +965,143 @@
     return tr;
   }
 
-  function applyImportedItems(items) {
-    if (!itemsBody || !Array.isArray(items) || items.length === 0) return;
-    // Remove linha única vazia inicial antes de preencher os itens importados
-    const rows = Array.from(itemsBody.querySelectorAll('tr'));
+  let tableKeySeq = 100;
+  function createProposalTableCard() {
+    tableKeySeq += 1;
+    const tKey = `new_${Date.now()}_${tableKeySeq}`;
+    const cardCount = tablesContainer.querySelectorAll('.proposal-table-card').length + 1;
+    const card = document.createElement('div');
+    card.className = 'proposal-table-card';
+    card.dataset.tableKey = tKey;
+    card.innerHTML = `
+      <input type="hidden" name="table_key[]" value="${tKey}">
+      <input type="hidden" name="table_has_dims[]" class="table-has-dims-hidden" value="1">
+      <div class="table-meta-bar">
+        <div class="table-meta-field">
+          <label>Título da Tabela</label>
+          <input type="text" name="table_title[]" value="Tabela ${cardCount}" placeholder="Ex: Esquadrias, Pele de Vidro..." autocomplete="off">
+        </div>
+        <div class="table-meta-role">
+          <label>Tipo</label>
+          <select name="table_role[]" class="table-role-select" title="Principal entra na soma fixa de todas as opções; Variação/Opção cria um cenário alternativo">
+            <option value="main" selected>Principal (soma fixa)</option>
+            <option value="option">Variação / Opção</option>
+          </select>
+        </div>
+        <label class="table-meta-toggle">
+          <input type="checkbox" class="table-dims-toggle" checked>
+          <span>Exibir Largura, Altura e m²</span>
+        </label>
+        <div class="actions-row">
+          <button type="button" class="btn btn-sm table-paste-btn">Colar Planilha (Ctrl+V)</button>
+          <label class="btn btn-sm" style="cursor:pointer;">
+            Importar Planilha (.xlsx / .csv)
+            <input type="file" class="table-import-file" accept=".xlsx,.csv,.tsv,.txt" hidden>
+          </label>
+          <button type="button" class="btn btn-sm btn-primary add-table-item-btn">+ Adicionar Item</button>
+          <button type="button" class="btn btn-sm duplicate-table-btn" title="Duplicar esta tabela com todos os itens">Duplicar Tabela</button>
+          <button type="button" class="btn btn-sm btn-danger-ghost remove-table-btn" title="Remover tabela">Remover Tabela</button>
+        </div>
+      </div>
+      <div class="selector-strip table-paste-box" style="display:none;margin-bottom:12px;">
+        <div class="selector-strip-head">
+          <span class="comp-sublabel">Colar linhas do Excel / Google Sheets (Ctrl+V)</span>
+          <button type="button" class="btn-icon-remove close-table-paste-btn" title="Fechar">×</button>
+        </div>
+        <div class="selector-strip-body">
+          <textarea class="input-inline table-paste-textarea" rows="4" placeholder="Cole aqui as linhas copiadas do Excel (Item, Largura, Altura, Qtd, m², Descrição, Valor Total)"></textarea>
+          <div class="actions-row" style="margin-top:8px;">
+            <button type="button" class="btn btn-sm btn-primary apply-table-paste-btn">Aplicar nesta Tabela</button>
+          </div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="items-table">
+          <thead>
+            <tr>
+              <th class="col-item">Item</th>
+              <th class="dim-col col-dim">Largura</th>
+              <th class="dim-col col-dim">Altura</th>
+              <th class="col-qty">Qtd</th>
+              <th class="dim-col col-area">m²</th>
+              <th class="col-desc">Descrição</th>
+              <th class="dim-col col-unit-m2">Valor / m² (R$)</th>
+              <th class="col-price">Valor Total (R$)</th>
+              <th class="col-act"></th>
+            </tr>
+          </thead>
+          <tbody class="proposal-items-body"></tbody>
+        </table>
+      </div>
+      <div class="table-card-footer">
+        Subtotal desta tabela: <strong class="table-subtotal-display">R$ 0,00</strong>
+      </div>
+    `;
+    const tbody = card.querySelector('.proposal-items-body');
+    tbody.appendChild(createProposalItemRow(tKey, tbody));
+    return card;
+  }
+
+  function duplicateProposalTableCard(sourceCard) {
+    const newCard = createProposalTableCard();
+    const newKey = newCard.dataset.tableKey;
+    const srcTitle = sourceCard.querySelector('[name="table_title[]"]')?.value?.trim() || 'Tabela';
+    const titleInput = newCard.querySelector('[name="table_title[]"]');
+    if (titleInput) titleInput.value = `${srcTitle} (Cópia)`;
+
+    const srcRole = sourceCard.querySelector('.table-role-select')?.value || 'main';
+    const roleSelect = newCard.querySelector('.table-role-select');
+    if (roleSelect) roleSelect.value = srcRole;
+
+    const srcDims = sourceCard.querySelector('.table-dims-toggle')?.checked ?? true;
+    const dimsToggle = newCard.querySelector('.table-dims-toggle');
+    if (dimsToggle) dimsToggle.checked = srcDims;
+
+    const newTbody = newCard.querySelector('.proposal-items-body');
+    if (newTbody) {
+      newTbody.innerHTML = '';
+      sourceCard.querySelectorAll('.proposal-items-body tr').forEach((srcTr) => {
+        const orderVal = srcTr.querySelector('[name="item_order[]"]')?.value || '';
+        const qtyVal = srcTr.querySelector('[name="item_qty[]"]')?.value || '1';
+        const row = createProposalItemRow(newKey, newTbody, {
+          order: orderVal,
+          width: srcTr.querySelector('[name="item_width[]"]')?.value || '',
+          height: srcTr.querySelector('[name="item_height[]"]')?.value || '',
+          quantity: qtyVal,
+          description: srcTr.querySelector('[name="item_desc[]"]')?.value || '',
+          total_price: srcTr.querySelector('[name="item_price[]"]')?.value || '',
+        });
+        const unitInput = row.querySelector('[name="item_price_m2[]"]');
+        if (unitInput) {
+          unitInput.value = srcTr.querySelector('[name="item_price_m2[]"]')?.value || '';
+        }
+        if (srcTr.dataset.priceSource) {
+          row.dataset.priceSource = srcTr.dataset.priceSource;
+        }
+        newTbody.appendChild(row);
+      });
+      if (newTbody.children.length === 0) {
+        newTbody.appendChild(createProposalItemRow(newKey, newTbody));
+      }
+    }
+
+    sourceCard.insertAdjacentElement('afterend', newCard);
+    toggleCardDimensionColumns(newCard);
+    updateRemoveTableButtons();
+    recalculateProposal();
+    if (titleInput) {
+      titleInput.focus();
+      titleInput.select();
+    }
+    return newCard;
+  }
+
+  function applyImportedItems(items, targetCard) {
+    if (!targetCard || !Array.isArray(items) || items.length === 0) return;
+    const tbody = targetCard.querySelector('.proposal-items-body');
+    const tKey = targetCard.dataset.tableKey || 't1';
+    if (!tbody) return;
+    const rows = Array.from(tbody.querySelectorAll('tr'));
     if (rows.length === 1) {
       const desc = rows[0].querySelector('[name="item_desc[]"]')?.value?.trim() || '';
       const price = rows[0].querySelector('[name="item_price[]"]')?.value?.trim() || '';
@@ -855,13 +1110,13 @@
       }
     }
     items.forEach((item) => {
-      itemsBody.appendChild(createProposalItemRow(item));
+      tbody.appendChild(createProposalItemRow(tKey, tbody, item));
     });
-    toggleDimensionColumns();
+    toggleCardDimensionColumns(targetCard);
     recalculateProposal();
   }
 
-  async function postSpreadsheetImport(url, formData) {
+  async function postSpreadsheetImport(url, formData, targetCard) {
     const csrf = document.querySelector('[name="csrfmiddlewaretoken"]')?.value || '';
     const resp = await fetch(url, {
       method: 'POST',
@@ -877,49 +1132,69 @@
       alert('Nenhum item válido encontrado na planilha ou texto colado.');
       return;
     }
-    applyImportedItems(data.items);
+    applyImportedItems(data.items, targetCard);
   }
 
-  if (itemsBody) {
-    itemsBody.addEventListener('input', function (e) {
-      recalculateProposal(e.target);
+  if (tablesContainer) {
+    const importUrl = tablesContainer.dataset.importUrl || '';
+
+    tablesContainer.addEventListener('input', function (e) {
+      if (e.target.closest('.proposal-items-body') || e.target.matches('[name="table_title[]"]')) {
+        recalculateProposal(e.target);
+      }
     });
-    itemsBody.addEventListener('change', function (e) {
-      recalculateProposal(e.target);
+    tablesContainer.addEventListener('change', function (e) {
+      if (e.target.matches('.table-dims-toggle')) {
+        toggleCardDimensionColumns(e.target.closest('.proposal-table-card'));
+      } else if (e.target.matches('.table-role-select')) {
+        recalculateProposal(e.target);
+      } else if (e.target.matches('.table-import-file')) {
+        const file = e.target.files?.[0];
+        const card = e.target.closest('.proposal-table-card');
+        if (file && card && importUrl) {
+          const fd = new FormData();
+          fd.append('file', file);
+          postSpreadsheetImport(importUrl, fd, card).finally(() => {
+            e.target.value = '';
+          });
+        }
+      } else if (e.target.closest('.proposal-items-body')) {
+        recalculateProposal(e.target);
+      }
     });
-    document.querySelector('[name="entry_percent"]')?.addEventListener('input', recalculateProposal);
-    document.querySelector('[name="installments_count"]')?.addEventListener('input', recalculateProposal);
-    document.querySelector('[name="cash_discount_percent"]')?.addEventListener('input', recalculateProposal);
-    document.querySelector('[name="custom_cash_value"]')?.addEventListener('input', recalculateProposal);
 
-    if (addItemBtn) {
-      addItemBtn.addEventListener('click', function () {
-        itemsBody.appendChild(createProposalItemRow());
-        toggleDimensionColumns();
-        recalculateProposal();
-      });
-    }
+    tablesContainer.addEventListener('click', async function (e) {
+      const card = e.target.closest('.proposal-table-card');
+      if (!card) return;
 
-    const importFileInput = document.getElementById('import-spreadsheet-file');
-    if (importFileInput) {
-      importFileInput.addEventListener('change', async function () {
-        const file = importFileInput.files?.[0];
-        if (!file) return;
-        const fd = new FormData();
-        fd.append('file', file);
-        await postSpreadsheetImport(importFileInput.dataset.importUrl, fd);
-        importFileInput.value = '';
-      });
-    }
+      if (e.target.closest('.add-table-item-btn')) {
+        const tbody = card.querySelector('.proposal-items-body');
+        const tKey = card.dataset.tableKey || 't1';
+        if (tbody) {
+          tbody.appendChild(createProposalItemRow(tKey, tbody));
+          toggleCardDimensionColumns(card);
+          recalculateProposal();
+        }
+        return;
+      }
 
-    const pasteBtn = document.getElementById('paste-spreadsheet-btn');
-    const pasteBox = document.getElementById('paste-spreadsheet-box');
-    const pasteTextarea = document.getElementById('paste-spreadsheet-textarea');
-    const applyPasteBtn = document.getElementById('apply-pasted-spreadsheet-btn');
-    const closePasteBtn = document.getElementById('close-paste-box-btn');
+      if (e.target.closest('.duplicate-table-btn')) {
+        duplicateProposalTableCard(card);
+        return;
+      }
 
-    if (pasteBtn && pasteBox) {
-      pasteBtn.addEventListener('click', async function () {
+      if (e.target.closest('.remove-table-btn')) {
+        if (tablesContainer.querySelectorAll('.proposal-table-card').length > 1) {
+          card.remove();
+          updateRemoveTableButtons();
+          recalculateProposal();
+        }
+        return;
+      }
+
+      if (e.target.closest('.table-paste-btn')) {
+        const pasteBox = card.querySelector('.table-paste-box');
+        const pasteTextarea = card.querySelector('.table-paste-textarea');
         let clipText = '';
         if (navigator.clipboard && navigator.clipboard.readText) {
           try {
@@ -928,41 +1203,90 @@
             clipText = '';
           }
         }
-        if (clipText && clipText.trim()) {
+        if (clipText && clipText.trim() && importUrl) {
           const fd = new FormData();
           fd.append('raw_text', clipText);
-          await postSpreadsheetImport(pasteBtn.dataset.importUrl, fd);
-          pasteBox.style.display = 'none';
-        } else {
+          await postSpreadsheetImport(importUrl, fd, card);
+          if (pasteBox) pasteBox.style.display = 'none';
+        } else if (pasteBox) {
           pasteBox.style.display = pasteBox.style.display === 'none' ? 'block' : 'none';
           if (pasteBox.style.display === 'block') pasteTextarea?.focus();
         }
-      });
-    }
+        return;
+      }
 
-    if (applyPasteBtn && pasteTextarea && pasteBtn) {
-      applyPasteBtn.addEventListener('click', async function () {
-        const raw = pasteTextarea.value.trim();
-        if (!raw) return;
+      if (e.target.closest('.apply-table-paste-btn')) {
+        const pasteBox = card.querySelector('.table-paste-box');
+        const pasteTextarea = card.querySelector('.table-paste-textarea');
+        const raw = pasteTextarea?.value?.trim() || '';
+        if (!raw || !importUrl) return;
         const fd = new FormData();
         fd.append('raw_text', raw);
-        await postSpreadsheetImport(pasteBtn.dataset.importUrl, fd);
-        pasteTextarea.value = '';
-        pasteBox.style.display = 'none';
+        await postSpreadsheetImport(importUrl, fd, card);
+        if (pasteTextarea) pasteTextarea.value = '';
+        if (pasteBox) pasteBox.style.display = 'none';
+        return;
+      }
+
+      if (e.target.closest('.close-table-paste-btn')) {
+        const pasteBox = card.querySelector('.table-paste-box');
+        if (pasteBox) pasteBox.style.display = 'none';
+      }
+    });
+
+    if (addTableBtn) {
+      addTableBtn.addEventListener('click', function () {
+        const newCard = createProposalTableCard();
+        tablesContainer.appendChild(newCard);
+        toggleCardDimensionColumns(newCard);
+        updateRemoveTableButtons();
+        recalculateProposal();
+        newCard.querySelector('[name="table_title[]"]')?.focus();
       });
     }
 
-    if (closePasteBtn && pasteBox) {
-      closePasteBtn.addEventListener('click', function () {
-        pasteBox.style.display = 'none';
-      });
-    }
+    document.querySelector('[name="entry_percent"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="installments_count"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="cash_discount_percent"]')?.addEventListener('input', recalculateProposal);
+    document.querySelector('[name="custom_cash_value"]')?.addEventListener('input', recalculateProposal);
 
-    if (dimToggle) {
-      dimToggle.addEventListener('change', toggleDimensionColumns);
-      toggleDimensionColumns();
-    }
+    tablesContainer.querySelectorAll('.proposal-table-card').forEach(toggleCardDimensionColumns);
+    updateRemoveTableButtons();
     recalculateProposal();
+  }
+
+  const paymentStepForm = document.getElementById('proposal-payment-form');
+  if (paymentStepForm) {
+    const paymentTotal = parseFloat(paymentStepForm.dataset.proposalTotal || '0') || 0;
+    const recalcPaymentStep = () => {
+      updatePaymentSummaryDisplay(paymentTotal);
+      const optRows = paymentStepForm.querySelectorAll('.payment-option-row[data-scenario-total]');
+      if (optRows.length > 0) {
+        const { entryPct, installments, discPct } = getPaymentParams();
+        optRows.forEach((row) => {
+          const scTotal = parseFloat(row.dataset.scenarioTotal || '0') || 0;
+          const entryVal = scTotal * (entryPct / 100);
+          const remVal = Math.max(0, scTotal - entryVal);
+          const cashVal = Math.max(0, scTotal * (1 - Math.min(100, discPct) / 100));
+          const entrySpan = row.querySelector('.payment-option-entry');
+          const cashSpan = row.querySelector('.payment-option-cash');
+          if (entrySpan) {
+            entrySpan.textContent = entryPct <= 0
+              ? `${installments}x de R$ ${formatBr(scTotal / installments)}`
+              : installments > 1
+                ? `R$ ${formatBr(entryVal)} (+ ${installments}x de R$ ${formatBr(remVal / installments)})`
+                : `R$ ${formatBr(entryVal)}`;
+          }
+          if (cashSpan) {
+            cashSpan.textContent = `R$ ${formatBr(cashVal)}`;
+          }
+        });
+      }
+    };
+    ['entry_percent', 'installments_count', 'cash_discount_percent', 'custom_cash_value'].forEach((name) => {
+      paymentStepForm.querySelector(`[name="${name}"]`)?.addEventListener('input', recalcPaymentStep);
+    });
+    recalcPaymentStep();
   }
 
   document.addEventListener('click', function (e) {

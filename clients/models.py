@@ -1,3 +1,5 @@
+import re
+
 from django.db import models
 
 
@@ -36,3 +38,31 @@ class Client(models.Model):
         if self.state:
             return f'{location} - {self.state}' if location else self.state
         return location
+
+    @property
+    def reference_display(self):
+        """Returns Obra > Condomínio/Apartamento (from latest proposal) > Rua."""
+        obra = (self.building_or_reference or '').strip()
+        if obra:
+            return obra
+
+        proposals = sorted(
+            self.proposals.all(),
+            key=lambda p: (p.updated_at, p.pk or 0),
+            reverse=True,
+        )
+        for prop in proposals:
+            condo = (getattr(prop, 'condominium_name', '') or '').strip()
+            apt = (getattr(prop, 'apartment_number', '') or '').strip()
+            parts = []
+            if condo:
+                parts.append(condo)
+            if apt:
+                if re.match(r'^ap(t|to|artamento)?\.?\b', apt, re.IGNORECASE):
+                    parts.append(apt)
+                else:
+                    parts.append(f'APT. {apt}')
+            if parts:
+                return ' - '.join(parts)
+
+        return (self.address or '').strip()

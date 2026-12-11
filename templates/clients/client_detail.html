@@ -9,7 +9,7 @@
   <div>
     <h1>{{ client.name }}</h1>
     <p class="page-subtitle">
-      {% if client.building_or_reference %}{{ client.building_or_reference }} · {% endif %}
+      {% if client.reference_display and client.reference_display != client.address %}{{ client.reference_display }} · {% endif %}
       {{ client.address }}{% if client.full_city_state %} — {{ client.full_city_state }}{% endif %}
     </p>
   </div>

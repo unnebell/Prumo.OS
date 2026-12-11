@@ -1,0 +1,181 @@
+{% extends 'base.html' %}
+{% load prumo_format %}
+
+{% block title %}Produtos e Serviços — Proposta {{ proposal.reference_code }} — Prumo.OS{% endblock %}
+{% block topbar_title %}Produtos e Serviços: {{ proposal.reference_code }}{% endblock %}
+
+{% block content %}
+<div class="page-header" style="margin-bottom:16px;">
+  <div>
+    <h1>Produtos e Serviços — {{ proposal.reference_code }}</h1>
+    <p class="page-subtitle">Etapa 2 de 3 — Adicione uma ou mais tabelas de esquadrias e orçamento.</p>
+  </div>
+  <div class="actions-row">
+    <a href="{% url 'proposals:edit' proposal.pk %}" class="btn btn-sm">← Documentação</a>
+    <a href="{% url 'proposals:preview' proposal.pk %}" class="btn btn-sm">Visualizar A4 / Exportar</a>
+  </div>
+</div>
+
+{% include 'proposals/_proposal_stepper.html' with active_step=2 %}
+
+<form id="proposal-tables-form" method="post" class="proposal-editor" autocomplete="off">
+  {% csrf_token %}
+
+  <div class="editor-section">
+    <div class="editor-section-header">
+      <div>
+        <h2 class="editor-step-title"><span class="step-num">2</span> Tabelas de Esquadrias e Orçamento</h2>
+        <p class="page-subtitle" style="margin-top:2px;">Área (m²), subtotal por tabela e valor total calculados automaticamente.</p>
+      </div>
+      <div class="actions-row">
+        <button type="button" id="add-proposal-table-btn" class="btn btn-sm btn-primary">+ Nova Tabela</button>
+      </div>
+    </div>
+
+    <div id="proposal-tables-container"
+         data-import-url="{% url 'proposals:import_spreadsheet' %}"
+         data-entry-percent="{{ entry_percent_int }}"
+         data-installments="{{ installments_count_int }}"
+         data-cash-discount="{{ cash_discount_int }}"
+         data-custom-cash="{{ custom_cash_str }}">
+      {% for tbl in editor_tables %}
+        <div class="proposal-table-card" data-table-key="{{ tbl.key }}">
+          <input type="hidden" name="table_key[]" value="{{ tbl.key }}">
+          <input type="hidden" name="table_has_dims[]" class="table-has-dims-hidden" value="{% if tbl.has_dimensions_columns %}1{% else %}0{% endif %}">
+
+          <div class="table-meta-bar">
+            <div class="table-meta-field">
+              <label>Título da Tabela</label>
+              <input type="text" name="table_title[]" value="{{ tbl.title }}" placeholder="Ex: Esquadrias, Pele de Vidro..." autocomplete="off">
+            </div>
+            <div class="table-meta-role">
+              <label>Tipo</label>
+              <select name="table_role[]" class="table-role-select" title="Principal entra na soma fixa de todas as opções; Variação/Opção cria um cenário alternativo">
+                <option value="main" {% if tbl.role != 'option' %}selected{% endif %}>Principal (soma fixa)</option>
+                <option value="option" {% if tbl.role == 'option' %}selected{% endif %}>Variação / Opção</option>
+              </select>
+            </div>
+            <label class="table-meta-toggle">
+              <input type="checkbox" class="table-dims-toggle" {% if tbl.has_dimensions_columns %}checked{% endif %}>
+              <span>Exibir Largura, Altura e m²</span>
+            </label>
+            <div class="actions-row">
+              <button type="button" class="btn btn-sm table-paste-btn">Colar Planilha (Ctrl+V)</button>
+              <label class="btn btn-sm" style="cursor:pointer;">
+                Importar Planilha (.xlsx / .csv)
+                <input type="file" class="table-import-file" accept=".xlsx,.csv,.tsv,.txt" hidden>
+              </label>
+              <button type="button" class="btn btn-sm btn-primary add-table-item-btn">+ Adicionar Item</button>
+              <button type="button" class="btn btn-sm duplicate-table-btn" title="Duplicar esta tabela com todos os itens">Duplicar Tabela</button>
+              <button type="button" class="btn btn-sm btn-danger-ghost remove-table-btn" title="Remover tabela">Remover Tabela</button>
+            </div>
+          </div>
+
+          <div class="selector-strip table-paste-box" style="display:none;margin-bottom:12px;">
+            <div class="selector-strip-head">
+              <span class="comp-sublabel">Colar linhas do Excel / Google Sheets (Ctrl+V)</span>
+              <button type="button" class="btn-icon-remove close-table-paste-btn" title="Fechar">×</button>
+            </div>
+            <div class="selector-strip-body">
+              <textarea class="input-inline table-paste-textarea" rows="4" placeholder="Cole aqui as linhas copiadas do Excel (Item, Largura, Altura, Qtd, m², Descrição, Valor Total)"></textarea>
+              <div class="actions-row" style="margin-top:8px;">
+                <button type="button" class="btn btn-sm btn-primary apply-table-paste-btn">Aplicar nesta Tabela</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table class="items-table">
+              <thead>
+                <tr>
+                  <th class="col-item">Item</th>
+                  <th class="dim-col col-dim">Largura</th>
+                  <th class="dim-col col-dim">Altura</th>
+                  <th class="col-qty">Qtd</th>
+                  <th class="dim-col col-area">m²</th>
+                  <th class="col-desc">Descrição</th>
+                  <th class="dim-col col-unit-m2">Valor / m² (R$)</th>
+                  <th class="col-price">Valor Total (R$)</th>
+                  <th class="col-act"></th>
+                </tr>
+              </thead>
+              <tbody class="proposal-items-body">
+                {% for item in tbl.items %}
+                  <tr>
+                    <td class="col-item">
+                      <input type="hidden" name="item_table_key[]" value="{{ tbl.key }}">
+                      <input type="text" class="input-inline" name="item_order[]" value="{{ item.order }}" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off">
+                    </td>
+                    <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" value="{{ item.width_str }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+                    <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" value="{{ item.height_str }}" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+                    <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="{{ item.quantity }}" min="1" step="1" autocomplete="off"></td>
+                    <td class="dim-col col-area"><span class="area-pill item-area-display">{{ item.area_str|default:'-' }}</span></td>
+                    <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" autocomplete="off">{{ item.description }}</textarea></td>
+                    <td class="dim-col col-unit-m2">
+                      <input type="text"
+                             class="input-inline input-unit-m2"
+                             name="item_price_m2[]"
+                             value="{{ item.price_m2_str }}"
+                             placeholder="0,00"
+                             data-thousands="2"
+                             inputmode="decimal"
+                             autocomplete="off"
+                             title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
+                    </td>
+                    <td class="col-price"><input type="text" class="input-inline" name="item_price[]" value="{{ item.price_str }}" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
+                    <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
+                  </tr>
+                {% empty %}
+                  <tr>
+                    <td class="col-item">
+                      <input type="hidden" name="item_table_key[]" value="{{ tbl.key }}">
+                      <input type="text" class="input-inline" name="item_order[]" value="1" min="1" inputmode="numeric" data-integer-only="1" autocomplete="off">
+                    </td>
+                    <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_width[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+                    <td class="dim-col col-dim"><input type="text" class="input-inline" name="item_height[]" placeholder="0,000" data-thousands="3" inputmode="decimal" autocomplete="off"></td>
+                    <td class="col-qty"><input type="number" class="input-inline" name="item_qty[]" value="1" min="1" step="1" autocomplete="off"></td>
+                    <td class="dim-col col-area"><span class="area-pill item-area-display">-</span></td>
+                    <td class="col-desc"><textarea class="input-inline" name="item_desc[]" rows="3" placeholder="Descrição detalhada do item ou serviço" autocomplete="off"></textarea></td>
+                    <td class="dim-col col-unit-m2">
+                      <input type="text"
+                             class="input-inline input-unit-m2"
+                             name="item_price_m2[]"
+                             placeholder="0,00"
+                             data-thousands="2"
+                             inputmode="decimal"
+                             autocomplete="off"
+                             title="Guia de valor por m² (calculado automaticamente ou editável para calcular o Valor Total)">
+                    </td>
+                    <td class="col-price"><input type="text" class="input-inline" name="item_price[]" placeholder="0,00" data-thousands="2" inputmode="decimal" autocomplete="off"></td>
+                    <td class="col-act"><button type="button" class="btn-icon-remove remove-row-btn" title="Remover item">×</button></td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+
+          <div class="table-card-footer">
+            Subtotal desta tabela: <strong class="table-subtotal-display">R$ 0,00</strong>
+          </div>
+        </div>
+      {% endfor %}
+    </div>
+
+    <div id="options-summary-panel" class="options-summary-panel" style="display:none;"></div>
+  </div>
+
+  <div class="sticky-editor-bar">
+    <div id="sticky-default-totals" class="sticky-totals">
+      <div>Total: <strong id="live-total-display">R$ 0,00</strong></div>
+      <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">R$ 0,00</strong></div>
+      <div>À Vista: <strong id="live-cash-display">R$ 0,00</strong></div>
+    </div>
+    <div id="sticky-options-totals" class="sticky-totals" style="display:none;"></div>
+    <div class="actions-row">
+      <button type="submit" name="after_save" value="edit" class="btn btn-sm">← Etapa 1: Documentação</button>
+      <button type="submit" name="after_save" value="preview" class="btn btn-sm">Salvar e Visualizar</button>
+      <button type="submit" name="after_save" value="payment" class="btn btn-primary">Salvar e Avançar: Pagamento e Prazos →</button>
+    </div>
+  </div>
+</form>
+{% endblock %}

@@ -36,7 +36,7 @@
           {% for client in clients %}
             <tr>
               <td><a href="{% url 'clients:detail' client.pk %}"><strong>{{ client.name }}</strong></a></td>
-              <td>{{ client.building_or_reference|default:"-" }}</td>
+              <td>{{ client.reference_display|default:"-" }}</td>
               <td>{{ client.full_city_state|default:"-" }}</td>
               <td>{{ client.phone|default:client.email|default:"-" }}</td>
               <td><span class="badge">{{ client.proposals.count }}</span></td>

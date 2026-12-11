@@ -998,10 +998,6 @@ table.data-table th.col-actions {
   font-weight: 700;
 }
 
-.comp-tag.active::before {
-  content: "✓ ";
-}
-
 /* Linguagem minimalista unificada para toda a aba de criar/editar proposta */
 .req-star {
   color: var(--danger);
@@ -1129,6 +1125,35 @@ table.data-table th.col-actions {
   padding: 14px 16px;
 }
 
+.proposal-table-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  background: var(--surface);
+  margin-bottom: 16px;
+}
+
+.proposal-table-card:last-child {
+  margin-bottom: 0;
+}
+
+.table-card-footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.table-card-footer strong {
+  color: var(--text);
+  font-size: 0.94rem;
+}
+
 .table-meta-bar {
   display: flex;
   align-items: center;
@@ -1169,6 +1194,112 @@ table.data-table th.col-actions {
   font-size: 0.9rem;
 }
 
+.table-meta-role {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-meta-role label {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.table-meta-role select {
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.options-summary-panel {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
+}
+
+.options-summary-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.options-summary-header strong {
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.options-summary-header span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.options-summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.options-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.options-summary-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.options-summary-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--primary);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.options-summary-values {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.options-summary-values strong {
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.options-summary-sub {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
 .deadlines-grid {
   align-items: start;
 }
@@ -1205,10 +1336,13 @@ table.data-table th.col-actions {
   margin-left: -10px;
   margin-right: -10px;
   width: calc(100% + 20px);
+  flex-wrap: nowrap;
 }
 
 .proposal-editor .sticky-totals {
   gap: 0;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .proposal-editor .sticky-totals > div {
@@ -1217,6 +1351,7 @@ table.data-table th.col-actions {
   border-right: 1px solid var(--border);
   font-size: 0.85rem;
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .proposal-editor .sticky-totals > div:last-child {
@@ -1228,6 +1363,11 @@ table.data-table th.col-actions {
 .proposal-editor .sticky-totals strong {
   color: var(--text);
   margin-left: 4px;
+}
+
+.proposal-editor .sticky-editor-bar .actions-row {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .form-group {
@@ -1650,6 +1790,123 @@ td.col-actions {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 15%, transparent) !important;
 }
 
+.minimal-details-compact {
+  margin-bottom: 8px;
+}
+
+.minimal-details-compact summary {
+  padding: 8px 12px;
+  font-size: 0.82rem;
+}
+
+.proposal-stepper {
+  margin-bottom: 16px;
+}
+
+.stepper-track {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  box-shadow: var(--shadow);
+}
+
+.stepper-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+a.stepper-step:hover {
+  background: var(--surface-alt);
+  text-decoration: none;
+  color: var(--text);
+}
+
+.stepper-step.disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+
+.stepper-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.stepper-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stepper-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stepper-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stepper-step.active {
+  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+}
+
+.stepper-step.active .stepper-num {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-contrast);
+}
+
+.stepper-step.active .stepper-title {
+  color: var(--primary);
+}
+
+.stepper-step.done .stepper-num {
+  background: var(--success);
+  border-color: var(--success);
+  color: #ffffff;
+}
+
+.stepper-connector {
+  width: 28px;
+  height: 2px;
+  background: var(--border);
+  flex-shrink: 0;
+}
+
+.stepper-connector.done {
+  background: var(--success);
+}
+
 @media (max-width: 960px) {
   .form-grid-4 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1685,5 +1942,15 @@ td.col-actions {
     margin-left: 0;
     margin-right: 0;
     width: 100%;
+    flex-wrap: wrap;
+  }
+  .stepper-track {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .stepper-connector {
+    width: 2px;
+    height: 12px;
+    margin-left: 22px;
   }
 }

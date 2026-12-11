@@ -75,47 +75,49 @@
       <div><strong>PRAZO DE INSTALAÇÃO:</strong> {{ installation_deadline_display }}</div>
     </div>
 
-    <div class="a4-block a4-table-block">
-      <table class="a4-table">
-        <thead>
-          <tr>
-            <th colspan="{% if proposal.has_dimensions_columns %}7{% else %}4{% endif %}" class="a4-table-banner">
-              {{ proposal.table_title }}
-            </th>
-          </tr>
-          <tr>
-            <th style="width:36px;">Item</th>
-            {% if proposal.has_dimensions_columns %}
-              <th style="width:62px;">Largura</th>
-              <th style="width:62px;">Altura</th>
-            {% endif %}
-            <th style="width:38px;">Qtd</th>
-            {% if proposal.has_dimensions_columns %}
-              <th style="width:52px;">m²</th>
-            {% endif %}
-            <th>Descrição</th>
-            <th style="width:98px;">OBS</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in items %}
+    {% for tbl in tables %}
+      <div class="a4-block a4-table-block">
+        <table class="a4-table">
+          <thead>
             <tr>
-              <td class="a4-center">{{ item.order }}</td>
-              {% if proposal.has_dimensions_columns %}
-                <td class="a4-center">{{ item.width }}</td>
-                <td class="a4-center">{{ item.height }}</td>
-              {% endif %}
-              <td class="a4-center">{{ item.quantity }}</td>
-              {% if proposal.has_dimensions_columns %}
-                <td class="a4-center">{{ item.area_m2 }}</td>
-              {% endif %}
-              <td>{{ item.description }}</td>
-              <td></td>
+              <th colspan="{% if tbl.has_dimensions_columns %}7{% else %}4{% endif %}" class="a4-table-banner">
+                {{ tbl.title }}
+              </th>
             </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
+            <tr>
+              <th style="width:36px;">Item</th>
+              {% if tbl.has_dimensions_columns %}
+                <th style="width:62px;">Largura</th>
+                <th style="width:62px;">Altura</th>
+              {% endif %}
+              <th style="width:38px;">Qtd</th>
+              {% if tbl.has_dimensions_columns %}
+                <th style="width:52px;">m²</th>
+              {% endif %}
+              <th>Descrição</th>
+              <th style="width:98px;">OBS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in tbl.items %}
+              <tr>
+                <td class="a4-center">{{ item.order }}</td>
+                {% if tbl.has_dimensions_columns %}
+                  <td class="a4-center">{{ item.width }}</td>
+                  <td class="a4-center">{{ item.height }}</td>
+                {% endif %}
+                <td class="a4-center">{{ item.quantity }}</td>
+                {% if tbl.has_dimensions_columns %}
+                  <td class="a4-center">{{ item.area_m2 }}</td>
+                {% endif %}
+                <td>{{ item.description }}</td>
+                <td></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% endfor %}
   </div>
 </div>
 {% endblock %}

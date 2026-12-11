@@ -5,7 +5,7 @@
 {% block topbar_title %}Visualização A4: {{ proposal.reference_code }}{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/print.css' %}">
+<link rel="stylesheet" href="{% static 'css/print.css' %}?v=20261211f">
 {% endblock %}
 
 {% block content %}
@@ -78,23 +78,45 @@
     {% endif %}
 
     <div class="a4-block a4-section-title">CONDIÇÃO DE PAGAMENTO</div>
-    <div class="a4-block a4-payment-item">1. <u>VALOR DA PROPOSTA:</u> <strong>{{ formatted_total }}.</strong></div>
-    <div class="a4-block a4-payment-item">2. <u>FORMA DE PAGAMENTO:</u></div>
-    <div class="a4-block a4-payment-sub">
-      {% if entry_is_zero %}
-        2.1 Pagamento parcelado em <strong>{{ installments_count }}</strong> {% if installments_count == 1 %}vez{% else %}vezes{% endif %} no valor de <strong>{{ formatted_installment }}</strong>.
-      {% elif installments_count > 1 %}
-        2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) dividido em <strong>{{ installments_count }}x</strong> de <strong>{{ formatted_installment }}</strong>.
-      {% else %}
-        2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) na entrega.
-      {% endif %}
-    </div>
-    <div class="a4-block a4-payment-sub">
-      2.2 Pagamento à vista no ato do aceite no valor de <strong>{{ formatted_cash }}.</strong>
-    </div>
-    <div class="a4-block a4-payment-item">3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {{ material_deadline_display }}</div>
-    <div class="a4-block a4-payment-item">4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {{ installation_deadline_display }}</div>
-    <div class="a4-block a4-payment-item">5. <u>VALIDADE DA PROPOSTA:</u> {{ proposal.validity_days }} dias.</div>
+    {% if option_scenarios %}
+      <div class="a4-block a4-payment-item">1. <u>VALOR DA PROPOSTA:</u></div>
+      {% for sc in option_scenarios %}
+        <div class="a4-block a4-payment-sub">
+          {{ sc.heading_html|safe }} <strong>{{ sc.formatted_total }}.</strong>
+        </div>
+      {% endfor %}
+      <div class="a4-block a4-payment-item a4-payment-gap-before">2. <u>FORMA DE PAGAMENTO:</u></div>
+      <div class="a4-block a4-payment-sub">2.1 Parcelado:</div>
+      {% for sc in option_scenarios %}
+        <div class="a4-block a4-payment-sub a4-payment-option-line">{{ sc.entry_payment_html|safe }}</div>
+      {% endfor %}
+      <div class="a4-block a4-payment-sub a4-payment-gap-before">2.2 Pagamento à vista no ato do aceite:</div>
+      {% for sc in option_scenarios %}
+        <div class="a4-block a4-payment-sub a4-payment-option-line">
+          {{ sc.heading_html|safe }} <strong>{{ sc.formatted_cash }}.</strong>
+        </div>
+      {% endfor %}
+    {% else %}
+      <div class="a4-block a4-payment-item">1. <u>VALOR DA PROPOSTA:</u> <strong>{{ formatted_total }}.</strong></div>
+      <div class="a4-block a4-payment-item">2. <u>FORMA DE PAGAMENTO:</u></div>
+      <div class="a4-block a4-payment-sub">
+        {% if entry_is_zero %}
+          2.1 Pagamento parcelado em <strong>{{ installments_count }}</strong> {% if installments_count == 1 %}vez{% else %}vezes{% endif %} no valor de <strong>{{ formatted_installment }}</strong>.
+        {% elif installments_count > 1 %}
+          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante{% if entry_percent_display != '50' %} (<strong>{{ formatted_remaining }}</strong>){% endif %} dividido em <strong>{{ installments_count }}x</strong> de <strong>{{ formatted_installment }}</strong>.
+        {% elif entry_percent_display == '50' %}
+          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante na entrega.
+        {% else %}
+          2.1 Entrada de <strong>{{ entry_percent_display }}%</strong> no ato do aceite no valor de <strong>{{ formatted_entry }}</strong> e restante (<strong>{{ formatted_remaining }}</strong>) na entrega.
+        {% endif %}
+      </div>
+      <div class="a4-block a4-payment-sub">
+        2.2 Pagamento à vista no ato do aceite no valor de <strong>{{ formatted_cash }}.</strong>
+      </div>
+    {% endif %}
+    <div class="a4-block a4-payment-item a4-payment-deadline-item">3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {{ material_deadline_display }}</div>
+    <div class="a4-block a4-payment-item a4-payment-deadline-item">4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {{ installation_deadline_display }}</div>
+    <div class="a4-block a4-payment-item a4-payment-deadline-item">5. <u>VALIDADE DA PROPOSTA:</u> {{ proposal.validity_days }} dias.</div>
 
     {% if rendered_notes %}
       <div class="a4-block a4-section-title">INFORMAÇÕES IMPORTANTES:</div>
@@ -110,52 +132,79 @@
       {% endfor %}
     {% endif %}
 
-    <div class="a4-block a4-table-block">
-      <table class="a4-table">
-        <thead>
-          <tr>
-            <th colspan="{% if proposal.has_dimensions_columns %}7{% else %}4{% endif %}" class="a4-table-banner">
-              {{ proposal.table_title }}
-            </th>
-          </tr>
-          <tr>
-            <th style="width:36px;">Item</th>
-            {% if proposal.has_dimensions_columns %}
-              <th style="width:62px;">Largura</th>
-              <th style="width:62px;">Altura</th>
-            {% endif %}
-            <th style="width:38px;">Qtd</th>
-            {% if proposal.has_dimensions_columns %}
-              <th style="width:52px;">m²</th>
-            {% endif %}
-            <th>Descrição</th>
-            <th style="width:98px;">Valor Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {% for item in items %}
+    {% for tbl in tables %}
+      <div class="a4-block a4-table-block">
+        <table class="a4-table">
+          <thead>
             <tr>
-              <td class="a4-center">{{ item.order }}</td>
-              {% if proposal.has_dimensions_columns %}
-                <td class="a4-center">{{ item.width }}</td>
-                <td class="a4-center">{{ item.height }}</td>
-              {% endif %}
-              <td class="a4-center">{{ item.quantity }}</td>
-              {% if proposal.has_dimensions_columns %}
-                <td class="a4-center">{{ item.area_m2 }}</td>
-              {% endif %}
-              <td>{{ item.description }}</td>
-              <td class="a4-right">{{ item.total_price }}</td>
+              <th colspan="{% if tbl.has_dimensions_columns %}7{% else %}4{% endif %}" class="a4-table-banner">
+                {{ tbl.title }}
+              </th>
             </tr>
-          {% endfor %}
-          <tr>
-            <td colspan="{% if proposal.has_dimensions_columns %}5{% else %}2{% endif %}"></td>
-            <td class="a4-center"><strong>Total</strong></td>
-            <td class="a4-right"><strong>{{ formatted_total }}</strong></td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+            <tr>
+              <th style="width:36px;">Item</th>
+              {% if tbl.has_dimensions_columns %}
+                <th style="width:62px;">Largura</th>
+                <th style="width:62px;">Altura</th>
+              {% endif %}
+              <th style="width:38px;">Qtd</th>
+              {% if tbl.has_dimensions_columns %}
+                <th style="width:52px;">m²</th>
+              {% endif %}
+              <th>Descrição</th>
+              <th style="width:98px;">Valor Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for item in tbl.items %}
+              <tr>
+                <td class="a4-center">{{ item.order }}</td>
+                {% if tbl.has_dimensions_columns %}
+                  <td class="a4-center">{{ item.width }}</td>
+                  <td class="a4-center">{{ item.height }}</td>
+                {% endif %}
+                <td class="a4-center">{{ item.quantity }}</td>
+                {% if tbl.has_dimensions_columns %}
+                  <td class="a4-center">{{ item.area_m2 }}</td>
+                {% endif %}
+                <td>{{ item.description }}</td>
+                <td class="a4-right">{{ item.total_price }}</td>
+              </tr>
+            {% endfor %}
+            <tr>
+              <td colspan="{% if tbl.has_dimensions_columns %}5{% else %}2{% endif %}"></td>
+              <td class="a4-center"><strong>{% if has_multiple_tables %}Subtotal{% else %}Total{% endif %}</strong></td>
+              <td class="a4-right"><strong>{{ tbl.formatted_subtotal }}</strong></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    {% endfor %}
+
+    {% if option_scenarios %}
+      <div class="a4-block a4-options-summary">
+        <table class="a4-table">
+          <thead>
+            <tr>
+              <th colspan="2" class="a4-table-banner">RESUMO DAS OPÇÕES DA PROPOSTA</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for sc in option_scenarios %}
+              <tr>
+                <td><strong>Opção {{ sc.index }}</strong> — {{ sc.label }}</td>
+                <td class="a4-right" style="width:125px;"><strong>{{ sc.formatted_total }}</strong></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% elif has_multiple_tables %}
+      <div class="a4-block a4-grand-total">
+        <span>TOTAL GERAL DA PROPOSTA</span>
+        <strong>{{ formatted_total }}</strong>
+      </div>
+    {% endif %}
 
     <div class="a4-block a4-signatures">
       <div class="a4-sig-col">
