@@ -55,7 +55,7 @@
         {{ form.cash_discount_percent }}
       </div>
       <div class="form-group">
-        <label for="{{ form.custom_cash_value.id_for_label }}">Valor à Vista Manual (opcional)</label>
+        <label for="{{ form.custom_cash_value.id_for_label }}">Valor Manual da Proposta (opcional)</label>
         {{ form.custom_cash_value }}
       </div>
     </div>
@@ -93,6 +93,11 @@
       </div>
     </div>
 
+    <div class="form-group" style="margin-top:12px;">
+      <label for="{{ form.service_order_observations.id_for_label }}">Observações da Ordem de Serviço (opcional)</label>
+      {{ form.service_order_observations }}
+    </div>
+
     {% if option_scenarios %}
       <hr class="editor-divider">
       <div class="options-summary-panel" id="payment-options-summary">
@@ -121,18 +126,17 @@
 
   <div class="sticky-editor-bar">
     {% if option_scenarios %}
-      <div class="sticky-totals">
+      <div id="sticky-options-totals" class="sticky-totals">
         {% for sc in option_scenarios %}
           <div>Opção {{ sc.index }}: <strong>{{ sc.formatted_total }}</strong></div>
         {% endfor %}
       </div>
-    {% else %}
-      <div class="sticky-totals">
-        <div>Total: <strong id="live-total-display">{{ formatted_total }}</strong></div>
-        <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">{{ formatted_entry }}</strong></div>
-        <div>À Vista: <strong id="live-cash-display">{{ formatted_cash }}</strong></div>
-      </div>
     {% endif %}
+    <div id="sticky-default-totals" class="sticky-totals" {% if option_scenarios %}style="display:none;"{% endif %}>
+      <div>Total: <strong id="live-total-display">{{ formatted_total }}</strong></div>
+      <div><span id="live-entry-label">Entrada:</span> <strong id="live-entry-display">{{ formatted_entry }}</strong></div>
+      <div>À Vista: <strong id="live-cash-display">{{ formatted_cash }}</strong></div>
+    </div>
     <div class="actions-row">
       <button type="submit" name="after_save" value="tables" class="btn btn-sm">← Etapa 2: Produtos e Serviços</button>
       <button type="submit" class="btn btn-primary">Salvar e Visualizar Proposta</button>

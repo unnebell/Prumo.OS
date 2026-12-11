@@ -1,3 +1,4 @@
+import re
 from decimal import Decimal, InvalidOperation
 from django import forms
 from .models import Proposal
@@ -13,6 +14,8 @@ def _parse_br_currency_input(raw):
         cleaned = cleaned.replace('.', '').replace(',', '.')
     elif ',' in cleaned:
         cleaned = cleaned.replace(',', '.')
+    elif re.match(r'^\d{1,3}(\.\d{3})+$', cleaned):
+        cleaned = cleaned.replace('.', '')
     try:
         val = Decimal(cleaned)
     except InvalidOperation:
@@ -43,7 +46,7 @@ class ProposalForm(forms.ModelForm):
     entry_percent = _integer_percent_field('Entrada (%)', 50)
     cash_discount_percent = _integer_percent_field('Desconto à Vista (%)', 5)
     custom_cash_value = forms.CharField(
-        label='Valor à Vista Manual (opcional)',
+        label='Valor Manual da Proposta (opcional)',
         required=False,
         widget=forms.TextInput(attrs={
             'placeholder': '0,00',
@@ -65,7 +68,11 @@ class ProposalForm(forms.ModelForm):
         label='Obra',
         max_length=200,
         required=False,
-        widget=forms.TextInput(attrs={'placeholder': 'Obra, edifício ou referência (opcional)'}),
+        widget=forms.TextInput(attrs={
+            'placeholder': 'Obra, empreendimento ou referência (opcional)',
+            'list': 'enterprises-datalist',
+            'autocomplete': 'off',
+        }),
     )
     client_address = forms.CharField(
         label='Endereço',
@@ -120,7 +127,11 @@ class ProposalForm(forms.ModelForm):
             'has_dimensions_columns',
         ]
         widgets = {
-            'responsible_company_name': forms.TextInput(attrs={'placeholder': 'Nome da empresa responsável (opcional)'}),
+            'responsible_company_name': forms.TextInput(attrs={
+                'placeholder': 'Nome da construtora / empresa responsável (opcional)',
+                'list': 'builders-datalist',
+                'autocomplete': 'off',
+            }),
             'responsible_company_cnpj': forms.TextInput(attrs={'placeholder': '00.000.000/0001-00 (opcional)'}),
             'condominium_name': forms.TextInput(attrs={'placeholder': 'Nome do condomínio ou edifício (opcional)'}),
             'apartment_number': forms.TextInput(attrs={'placeholder': 'Ex: 1402, Bloco A (opcional)'}),
@@ -158,14 +169,23 @@ class ProposalForm(forms.ModelForm):
                     pass
         if self.instance and self.instance.pk and self.instance.custom_cash_value is not None:
             self.initial['custom_cash_value'] = format_decimal_ptbr(self.instance.custom_cash_value, 2)
-        if self.instance and self.instance.pk and self.instance.client_id:
-            c = self.instance.client
-            self.fields['client_name'].initial = c.name
-            self.fields['client_building'].initial = c.building_or_reference
-            self.fields['client_address'].initial = c.address
-            self.fields['client_neighborhood'].initial = c.neighborhood
-            self.fields['client_city'].initial = c.city
-            self.fields['client_state'].initial = c.state
+        if self.instance and self.instance.pk:
+            if self.instance.construction_company_id and not self.initial.get('responsible_company_name'):
+                self.fields['responsible_company_name'].initial = self.instance.construction_company.name
+                if not self.initial.get('responsible_company_cnpj'):
+                    self.fields['responsible_company_cnpj'].initial = self.instance.construction_company.cnpj
+            if self.instance.client_id:
+                c = self.instance.client
+                self.fields['client_name'].initial = c.name
+                self.fields['client_building'].initial = (
+                    self.instance.enterprise.name
+                    if self.instance.enterprise_id
+                    else c.building_or_reference
+                )
+                self.fields['client_address'].initial = c.address
+                self.fields['client_neighborhood'].initial = c.neighborhood
+                self.fields['client_city'].initial = c.city
+                self.fields['client_state'].initial = c.state
 
     def clean_custom_cash_value(self):
         return _parse_br_currency_input(self.cleaned_data.get('custom_cash_value'))
@@ -215,21 +235,30 @@ class ProposalDocumentationForm(ProposalForm):
         for field in self.fields.values():
             field.widget.attrs.setdefault('autocomplete', 'off')
         self.fields['issue_date'].input_formats = ['%Y-%m-%d', '%d/%m/%Y']
-        if self.instance and self.instance.pk and self.instance.client_id:
-            c = self.instance.client
-            self.fields['client_name'].initial = c.name
-            self.fields['client_building'].initial = c.building_or_reference
-            self.fields['client_address'].initial = c.address
-            self.fields['client_neighborhood'].initial = c.neighborhood
-            self.fields['client_city'].initial = c.city
-            self.fields['client_state'].initial = c.state
+        if self.instance and self.instance.pk:
+            if self.instance.construction_company_id and not self.initial.get('responsible_company_name'):
+                self.fields['responsible_company_name'].initial = self.instance.construction_company.name
+                if not self.initial.get('responsible_company_cnpj'):
+                    self.fields['responsible_company_cnpj'].initial = self.instance.construction_company.cnpj
+            if self.instance.client_id:
+                c = self.instance.client
+                self.fields['client_name'].initial = c.name
+                self.fields['client_building'].initial = (
+                    self.instance.enterprise.name
+                    if self.instance.enterprise_id
+                    else c.building_or_reference
+                )
+                self.fields['client_address'].initial = c.address
+                self.fields['client_neighborhood'].initial = c.neighborhood
+                self.fields['client_city'].initial = c.city
+                self.fields['client_state'].initial = c.state
 
 
 class ProposalPaymentForm(forms.ModelForm):
     entry_percent = _integer_percent_field('Entrada (%)', 50)
     cash_discount_percent = _integer_percent_field('Desconto à Vista (%)', 5)
     custom_cash_value = forms.CharField(
-        label='Valor à Vista Manual (opcional)',
+        label='Valor Manual da Proposta (opcional)',
         required=False,
         widget=forms.TextInput(attrs={
             'placeholder': '0,00',
@@ -249,9 +278,14 @@ class ProposalPaymentForm(forms.ModelForm):
             'installation_deadline_days',
             'validity_days',
             'acceptance_date',
+            'service_order_observations',
         ]
         widgets = {
             'acceptance_date': forms.DateInput(attrs={'type': 'date'}, format='%Y-%m-%d'),
+            'service_order_observations': forms.Textarea(attrs={
+                'rows': 3,
+                'placeholder': 'Observações específicas para produção/instalação na Ordem de Serviço (opcional)',
+            }),
             'installments_count': forms.NumberInput(attrs={'min': '1', 'step': '1'}),
             'material_deadline_days': forms.NumberInput(attrs={'min': '0', 'step': '1'}),
             'installation_deadline_days': forms.NumberInput(attrs={'min': '0', 'step': '1'}),

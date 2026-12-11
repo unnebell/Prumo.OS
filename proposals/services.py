@@ -373,7 +373,7 @@ def format_simplified_payment_lines(proposal, html=False, has_variations=False):
         if disc_val > 0:
             cash_line = f'- Pagamento à vista no ato do aceite com {bold(disc_txt + "%")} de desconto.'
         else:
-            cash_line = '- Pagamento à vista no ato do aceite.'
+            cash_line = ''
         return installment_line, cash_line
 
     entry_str = format_brl(proposal.entry_value)
@@ -400,7 +400,7 @@ def format_simplified_payment_lines(proposal, html=False, has_variations=False):
     if disc_val > 0:
         cash_line = f'- Pagamento à vista no ato do aceite com {bold(disc_txt + "%")} de desconto: {bold(cash_str)}.'
     else:
-        cash_line = f'- Pagamento à vista no ato do aceite: {bold(cash_str)}.'
+        cash_line = ''
 
     return installment_line, cash_line
 
@@ -612,8 +612,10 @@ def format_scenario_entry_payment(proposal, sc, html=False):
     return f'{head} Entrada de {pct} no ato do aceite no valor de {entry} e restante ({rem}) na entrega.'
 
 
-def get_proposal_option_scenarios(proposal):
+def get_proposal_option_scenarios(proposal, ignore_manual=False):
     """Returns combined scenarios (main tables + each option table) when option tables exist."""
+    if not ignore_manual and proposal.custom_cash_value is not None:
+        return []
     tables = get_proposal_tables(proposal)
     main_tables = [t for t in tables if t.get('role') != 'option']
     option_tables = [t for t in tables if t.get('role') == 'option']
@@ -796,7 +798,8 @@ def _generate_pure_pdf_bytes(proposal, company):
         draw_line(f'1. VALOR DA PROPOSTA: {format_brl(proposal.total_value)}.', bold=True, size=10)
     draw_line('2. FORMA DE PAGAMENTO:', size=10)
     draw_line(inst_plain, x=60)
-    draw_line(cash_plain, x=60)
+    if cash_plain:
+        draw_line(cash_plain, x=60)
     draw_line(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
     draw_line(f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}')
     draw_line(f'5. VALIDADE DA PROPOSTA: {proposal.validity_days} dias.')
@@ -835,6 +838,8 @@ def _generate_pure_pdf_bytes(proposal, company):
             y -= 2
         label = 'SUBTOTAL' if multi else 'TOTAL'
         draw_line(f'{label}: {format_brl(tbl_data["subtotal"])}', bold=True, size=10.5 if multi else 11)
+        if not multi and proposal.custom_cash_value is not None:
+            draw_line(f'TOTAL COM DESCONTO: {format_brl(proposal.custom_cash_value)}', bold=True, size=11)
 
     if scenarios:
         y -= 6
@@ -843,7 +848,11 @@ def _generate_pure_pdf_bytes(proposal, company):
             draw_line(f'Opção {sc["index"]} ({sc["label"]}): {sc["formatted_total"]}', bold=True, size=10.5)
     elif multi:
         y -= 4
-        draw_line(f'TOTAL GERAL: {format_brl(proposal.total_value)}', bold=True, size=11)
+        if proposal.custom_cash_value is not None:
+            draw_line(f'TOTAL GERAL: {format_brl(proposal.tables_total_value)}', bold=True, size=11)
+            draw_line(f'TOTAL COM DESCONTO: {format_brl(proposal.custom_cash_value)}', bold=True, size=11)
+        else:
+            draw_line(f'TOTAL GERAL: {format_brl(proposal.total_value)}', bold=True, size=11)
     y -= 20
     ensure_space(30)
     draw_line('_______________________________                    _______________________________', size=10)
@@ -1165,7 +1174,8 @@ def generate_proposal_pdf(proposal, company):
         scope_story.append(Paragraph(f'1. <u>VALOR DA PROPOSTA:</u> <b>{format_brl(proposal.total_value)}</b>.', payment_style))
     scope_story.append(Paragraph('2. <u>FORMA DE PAGAMENTO:</u>', payment_style))
     scope_story.append(Paragraph(inst_html, payment_sub_style))
-    scope_story.append(Paragraph(cash_html, payment_sub_style))
+    if cash_html:
+        scope_story.append(Paragraph(cash_html, payment_sub_style))
     scope_story.append(Paragraph(f'3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {xml_escape(format_material_deadline_text(proposal))}', payment_style))
     scope_story.append(Spacer(1, 0.5))
     scope_story.append(Paragraph(f'4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {xml_escape(format_installation_deadline_text(proposal))}', payment_style))
@@ -1200,11 +1210,15 @@ def generate_proposal_pdf(proposal, company):
 
     tables = get_proposal_tables(proposal)
     multi = len(tables) > 1
+    has_manual = proposal.custom_cash_value is not None
+    has_discount_row = (not multi) and has_manual
     total_label = 'Subtotal' if multi else 'Total'
     for tbl_idx, tbl_data in enumerate(tables):
         if tbl_idx > 0:
             story.append(Spacer(1, 9))
         items = tbl_data['items']
+        item_end_row = -3 if has_discount_row else -2
+        footer_start_row = -2 if has_discount_row else -1
         if tbl_data['has_dimensions_columns']:
             rows = [
                 [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', '', '', '', ''],
@@ -1221,14 +1235,17 @@ def generate_proposal_pdf(proposal, company):
                     format_brl(item.total_price),
                 ])
             rows.append(['', '', '', '', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', right_bold_style)])
+            if has_discount_row:
+                rows.append(['', '', '', '', '', Paragraph('<b>Total com desconto</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.custom_cash_value)}</b>', right_bold_style)])
             col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
             table_style = [
                 ('SPAN', (0, 0), (-1, 0)),
-                ('SPAN', (0, -1), (4, -1)),
+                ('SPAN', (0, footer_start_row), (4, footer_start_row)),
+                *( [('SPAN', (0, -1), (4, -1))] if has_discount_row else [] ),
                 ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-                ('ALIGN', (0, 2), (4, -2), 'CENTER'),
+                ('ALIGN', (0, 2), (4, item_end_row), 'CENTER'),
                 ('ALIGN', (6, 2), (6, -1), 'RIGHT'),
-                ('ALIGN', (5, -1), (5, -1), 'CENTER'),
+                ('ALIGN', (5, footer_start_row), (5, -1), 'CENTER'),
             ]
         else:
             rows = [
@@ -1238,14 +1255,17 @@ def generate_proposal_pdf(proposal, company):
             for item in items:
                 rows.append([str(item.order), str(item.quantity), safe_p(item.description, table_desc_style), format_brl(item.total_price)])
             rows.append(['', '', Paragraph(f'<b>{total_label}</b>', center_bold_style), Paragraph(f'<b>{format_brl(tbl_data["subtotal"])}</b>', right_bold_style)])
+            if has_discount_row:
+                rows.append(['', '', Paragraph('<b>Total com desconto</b>', center_bold_style), Paragraph(f'<b>{format_brl(proposal.custom_cash_value)}</b>', right_bold_style)])
             col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
             table_style = [
                 ('SPAN', (0, 0), (-1, 0)),
-                ('SPAN', (0, -1), (1, -1)),
+                ('SPAN', (0, footer_start_row), (1, footer_start_row)),
+                *( [('SPAN', (0, -1), (1, -1))] if has_discount_row else [] ),
                 ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-                ('ALIGN', (0, 2), (1, -2), 'CENTER'),
+                ('ALIGN', (0, 2), (1, item_end_row), 'CENTER'),
                 ('ALIGN', (3, 2), (3, -1), 'RIGHT'),
-                ('ALIGN', (2, -1), (2, -1), 'CENTER'),
+                ('ALIGN', (2, footer_start_row), (2, -1), 'CENTER'),
             ]
 
         items_table = Table(rows, colWidths=col_widths, repeatRows=2)
@@ -1292,14 +1312,20 @@ def generate_proposal_pdf(proposal, company):
         story.append(opt_tbl)
     elif multi:
         story.append(Spacer(1, 10))
-        grand_tbl = Table(
-            [[Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', right_bold_style)]],
-            colWidths=[150 * mm, 40 * mm],
-        )
+        if has_manual:
+            grand_rows = [
+                [Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.tables_total_value)}</b>', right_bold_style)],
+                [Paragraph('<b>TOTAL COM DESCONTO</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.custom_cash_value)}</b>', right_bold_style)],
+            ]
+        else:
+            grand_rows = [
+                [Paragraph('<b>TOTAL GERAL DA PROPOSTA</b>', bold_style), Paragraph(f'<b>{format_brl(proposal.total_value)}</b>', right_bold_style)],
+            ]
+        grand_tbl = Table(grand_rows, colWidths=[150 * mm, 40 * mm])
         grand_tbl.setStyle(TableStyle([
             ('GRID', (0, 0), (-1, -1), 0.7, colors.black),
             ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f1f5f9')),
-            ('ALIGN', (1, 0), (1, 0), 'RIGHT'),
+            ('ALIGN', (1, 0), (1, -1), 'RIGHT'),
             ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
             ('TOPPADDING', (0, 0), (-1, -1), 6),
             ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
@@ -1370,8 +1396,9 @@ def _generate_pure_docx_bytes(proposal, company):
     paragraphs.extend([
         ('2. FORMA DE PAGAMENTO:', False),
         (f'   {inst_plain}', False),
-        (f'   {cash_plain}', False),
     ])
+    if cash_plain:
+        paragraphs.append((f'   {cash_plain}', False))
     paragraphs.extend([
         (f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}', False),
         (f'4. PRAZO DE INSTALAÇÃO/ENTREGA: {format_installation_deadline_text(proposal)}', False),
@@ -1406,6 +1433,8 @@ def _generate_pure_docx_bytes(proposal, company):
 
     tables = get_proposal_tables(proposal)
     multi = len(tables) > 1
+    has_manual = proposal.custom_cash_value is not None
+    has_discount_row = (not multi) and has_manual
     total_label = 'Subtotal' if multi else 'Total'
     tables_xml = []
     for tbl_data in tables:
@@ -1424,6 +1453,8 @@ def _generate_pure_docx_bytes(proposal, company):
                 for i in tbl_data['items']
             ]
             rows_data.append(['', '', '', '', '', total_label, format_brl(tbl_data['subtotal'])])
+            if has_discount_row:
+                rows_data.append(['', '', '', '', '', 'Total com desconto', format_brl(proposal.custom_cash_value)])
         else:
             headers = ['Item', 'Qtd', 'Descrição', 'Valor Total']
             rows_data = [
@@ -1431,7 +1462,10 @@ def _generate_pure_docx_bytes(proposal, company):
                 for i in tbl_data['items']
             ]
             rows_data.append(['', '', total_label, format_brl(tbl_data['subtotal'])])
+            if has_discount_row:
+                rows_data.append(['', '', 'Total com desconto', format_brl(proposal.custom_cash_value)])
 
+        footer_count = 2 if has_discount_row else 1
         tables_xml.append(
             f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">{xml_escape(tbl_data["title"])}</w:t></w:r></w:p>'
             + '<w:tbl><w:tblPr><w:tblBorders>'
@@ -1440,7 +1474,7 @@ def _generate_pure_docx_bytes(proposal, company):
             '<w:insideH w:val="single" w:sz="4"/><w:insideV w:val="single" w:sz="4"/>'
             '</w:tblBorders></w:tblPr>'
             + make_row(headers, bold=True)
-            + ''.join(make_row(r, bold=(idx == len(rows_data) - 1)) for idx, r in enumerate(rows_data))
+            + ''.join(make_row(r, bold=(idx >= len(rows_data) - footer_count)) for idx, r in enumerate(rows_data))
             + '</w:tbl>'
         )
     if scenarios:
@@ -1458,9 +1492,15 @@ def _generate_pure_docx_bytes(proposal, company):
             + '</w:tbl>'
         )
     elif multi:
-        tables_xml.append(
-            f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TOTAL GERAL: {xml_escape(format_brl(proposal.total_value))}</w:t></w:r></w:p>'
-        )
+        if has_manual:
+            tables_xml.append(
+                f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TOTAL GERAL: {xml_escape(format_brl(proposal.tables_total_value))}</w:t></w:r></w:p>'
+                f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TOTAL COM DESCONTO: {xml_escape(format_brl(proposal.custom_cash_value))}</w:t></w:r></w:p>'
+            )
+        else:
+            tables_xml.append(
+                f'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">TOTAL GERAL: {xml_escape(format_brl(proposal.total_value))}</w:t></w:r></w:p>'
+            )
     tbl_xml = ''.join(tables_xml)
 
     sig_xml = (
@@ -1692,13 +1732,11 @@ def generate_proposal_docx(proposal, company):
             p_inst_line.add_run(f'{pct_txt}%').bold = True
             p_inst_line.add_run(' e restante na entrega.')
 
-        p_cash_line = add_pay_p(indent=6)
         if disc_val > 0:
+            p_cash_line = add_pay_p(indent=6)
             p_cash_line.add_run('- Pagamento à vista no ato do aceite com ')
             p_cash_line.add_run(f'{disc_txt}%').bold = True
             p_cash_line.add_run(' de desconto.')
-        else:
-            p_cash_line.add_run('- Pagamento à vista no ato do aceite.')
     else:
         entry_str = format_brl(proposal.entry_value)
         rem_str = format_brl(proposal.remaining_value)
@@ -1736,15 +1774,11 @@ def generate_proposal_docx(proposal, company):
             p_inst_line.add_run(rem_str).bold = True
             p_inst_line.add_run(') na entrega.')
 
-        p_cash_line = add_pay_p(indent=6)
         if disc_val > 0:
+            p_cash_line = add_pay_p(indent=6)
             p_cash_line.add_run('- Pagamento à vista no ato do aceite com ')
             p_cash_line.add_run(f'{disc_txt}%').bold = True
             p_cash_line.add_run(' de desconto: ')
-            p_cash_line.add_run(cash_str).bold = True
-            p_cash_line.add_run('.')
-        else:
-            p_cash_line.add_run('- Pagamento à vista no ato do aceite: ')
             p_cash_line.add_run(cash_str).bold = True
             p_cash_line.add_run('.')
     add_pay_p(f'3. PRAZO PARA RECEBIMENTO DE MATERIAL: {format_material_deadline_text(proposal)}')
@@ -1839,6 +1873,14 @@ def generate_proposal_docx(proposal, company):
         total_cells[cols - 1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
         total_cells[cols - 1].paragraphs[0].add_run(format_brl(tbl_data['subtotal'])).bold = True
 
+        if not multi and proposal.custom_cash_value is not None:
+            disc_cells = tbl.add_row().cells
+            disc_cells[0].merge(disc_cells[cols - 3])
+            disc_cells[cols - 2].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.CENTER
+            disc_cells[cols - 2].paragraphs[0].add_run('Total com desconto').bold = True
+            disc_cells[cols - 1].paragraphs[0].alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            disc_cells[cols - 1].paragraphs[0].add_run(format_brl(proposal.custom_cash_value)).bold = True
+
     if scenarios:
         doc.add_paragraph('')
         opt_tbl = doc.add_table(rows=1 + len(scenarios), cols=2)
@@ -1858,10 +1900,20 @@ def generate_proposal_docx(proposal, company):
             p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
             p1.add_run(sc['formatted_total']).bold = True
     elif multi:
-        p_gt = doc.add_paragraph()
-        p_gt.paragraph_format.space_before = Pt(6)
-        p_gt.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-        p_gt.add_run(f'TOTAL GERAL: {format_brl(proposal.total_value)}').bold = True
+        if proposal.custom_cash_value is not None:
+            p_gt = doc.add_paragraph()
+            p_gt.paragraph_format.space_before = Pt(6)
+            p_gt.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_gt.add_run(f'TOTAL GERAL: {format_brl(proposal.tables_total_value)}').bold = True
+            p_gd = doc.add_paragraph()
+            p_gd.paragraph_format.space_before = Pt(2)
+            p_gd.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_gd.add_run(f'TOTAL COM DESCONTO: {format_brl(proposal.custom_cash_value)}').bold = True
+        else:
+            p_gt = doc.add_paragraph()
+            p_gt.paragraph_format.space_before = Pt(6)
+            p_gt.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+            p_gt.add_run(f'TOTAL GERAL: {format_brl(proposal.total_value)}').bold = True
 
     doc.add_paragraph('')
     sig_tbl = doc.add_table(rows=1, cols=3)
@@ -1948,6 +2000,11 @@ def _generate_pure_service_order_pdf_bytes(proposal, company):
     draw_line(f'DATA DO ACEITE: {format_acceptance_date_br(proposal)}', bold=True, size=10)
     draw_line(f'PRAZO DE RECEBIMENTO DO MATERIAL: {format_material_deadline_text(proposal)}', size=10)
     draw_line(f'PRAZO DE INSTALAÇÃO: {format_installation_deadline_text(proposal)}', size=10)
+    os_obs = render_proposal_text(proposal.service_order_observations, proposal, company)
+    if os_obs:
+        y -= 4
+        draw_line('OBSERVAÇÕES DA ORDEM DE SERVIÇO:', bold=True, size=10)
+        draw_wrapped(os_obs.upper(), bold=True, size=9.5)
     y -= 6
 
     for tbl_idx, tbl_data in enumerate(get_proposal_tables(proposal)):
@@ -2021,6 +2078,7 @@ def generate_service_order_pdf(proposal, company):
         from reportlab.pdfgen import canvas as rl_canvas
         from reportlab.platypus import (
             Image as RLImage,
+            KeepInFrame,
             Paragraph,
             SimpleDocTemplate,
             Spacer,
@@ -2073,210 +2131,292 @@ def generate_service_order_pdf(proposal, company):
         pagesize=A4,
         leftMargin=10 * mm,
         rightMargin=10 * mm,
-        topMargin=16.5 * mm,
-        bottomMargin=11 * mm,
+        topMargin=16 * mm,
+        bottomMargin=10.5 * mm,
         title=f'Ordem de Serviço {proposal.reference_code}',
     )
 
     styles = getSampleStyleSheet()
-    normal = ParagraphStyle(
-        'PrumoOSNormal',
-        parent=styles['Normal'],
-        fontName=font_regular,
-        fontSize=10,
-        leading=13.6,
-        textColor=colors.HexColor('#111111'),
-    )
-    justify_style = ParagraphStyle(
-        'PrumoOSJustify',
-        parent=normal,
-        alignment=TA_JUSTIFY,
-        spaceAfter=4,
-    )
-    intro_style = ParagraphStyle(
-        'PrumoOSIntro',
-        parent=justify_style,
-        firstLineIndent=12.5 * mm,
-    )
-    norm_bullet_style = ParagraphStyle(
-        'PrumoOSNormBullet',
-        parent=normal,
-        leftIndent=10,
-        bulletIndent=0,
-        spaceAfter=2,
-    )
-    bold_style = ParagraphStyle(
-        'PrumoOSBold',
-        parent=normal,
-        fontName=font_bold,
-    )
-    center_banner_style = ParagraphStyle(
-        'PrumoOSCenterBanner',
-        parent=bold_style,
-        alignment=TA_CENTER,
-        fontSize=10.5,
-        textColor=colors.HexColor('#1e3a8a'),
-    )
-    table_desc_style = ParagraphStyle(
-        'PrumoOSTableDesc',
-        parent=normal,
-        fontName=font_regular,
-        fontSize=9.2,
-        leading=11.6,
-    )
-    heading_style = ParagraphStyle(
-        'PrumoOSHeading',
-        parent=normal,
-        fontName=font_bold,
-        fontSize=10,
-        spaceBefore=7,
-        spaceAfter=3,
-    )
-    ref_style = ParagraphStyle(
-        'PrumoOSRef',
-        parent=normal,
-        fontName=font_bold,
-        fontSize=11,
-        textColor=colors.HexColor('#1e3a8a'),
-        spaceAfter=6,
-    )
-    meta_style = ParagraphStyle(
-        'PrumoOSMeta',
-        parent=normal,
-        fontSize=9.4,
-        leading=13.2,
-        spaceBefore=1,
-        spaceAfter=2,
-    )
-
-    def safe_p(txt, style=normal):
-        return Paragraph(xml_escape(txt).replace('\n', '<br/>'), style)
-
-    story = []
-
-    client_lines = [f'<b>{xml_escape(line.upper())}</b>' for line in get_proposal_header_lines(proposal)]
-    client_block = Paragraph('<br/>'.join(client_lines), normal)
-
-    logo_cell = Paragraph(f'<b>{xml_escape(company.company_name)}</b>', ref_style)
     logo_buf = _load_logo_png_bytes(company)
-    if logo_buf is not None:
-        try:
-            logo_cell = RLImage(logo_buf, width=28 * mm, height=22 * mm, kind='proportional')
-        except Exception:
-            pass
-
-    header_table = Table([[logo_cell, client_block]], colWidths=[34 * mm, 156 * mm])
-    header_table.setStyle(TableStyle([
-        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-        ('LEFTPADDING', (0, 0), (-1, -1), 0),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 4),
-    ]))
-    story.append(header_table)
-    story.append(Spacer(1, 6))
-
-    story.append(safe_p(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.'))
-    story.append(Spacer(1, 5))
-    story.append(Paragraph(f'<u><b>{xml_escape(proposal.title.upper())}</b></u>', heading_style))
-    story.append(Spacer(1, 2))
-
+    header_lines_upper = [f'<b>{xml_escape(line.upper())}</b>' for line in get_proposal_header_lines(proposal)]
     intro = render_proposal_text(proposal.intro_text, proposal, company)
-    if intro:
-        story.append(safe_p(intro, intro_style))
-        story.append(Spacer(1, 4))
-
     norms = render_proposal_text(proposal.regulatory_norms, proposal, company)
-    if norms:
-        story.append(Paragraph('<u>NORMAS REGULAMENTADORAS EXIGIDAS:</u>', heading_style))
-        for line in _split_lines(norms):
-            clean = line.lstrip('-• ').strip()
-            story.append(Paragraph(xml_escape(clean), norm_bullet_style, bulletText='-'))
-        story.append(Spacer(1, 4))
-
     comp = render_proposal_text(proposal.technical_composition, proposal, company)
-    if comp:
-        story.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
-        for line in _split_lines(comp):
-            story.append(safe_p(line, justify_style))
-        story.append(Spacer(1, 5))
+    os_obs = render_proposal_text(proposal.service_order_observations, proposal, company)
+    tables_list = get_proposal_tables(proposal)
 
-    meta_rows = [[
-        Paragraph(
-            f'<b>DATA DO ACEITE:</b> {xml_escape(format_acceptance_date_br(proposal))}<br/>'
-            f'<b>PRAZO DE RECEBIMENTO DO MATERIAL:</b> {xml_escape(format_material_deadline_text(proposal))}<br/>'
-            f'<b>PRAZO DE INSTALAÇÃO:</b> {xml_escape(format_installation_deadline_text(proposal))}',
-            meta_style,
-        )
-    ]]
-    meta_table = Table(meta_rows, colWidths=[190 * mm])
-    meta_table.setStyle(TableStyle([
-        ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
-        ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#cbd5e1')),
-        ('TOPPADDING', (0, 0), (-1, -1), 6),
-        ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
-        ('LEFTPADDING', (0, 0), (-1, -1), 8),
-        ('RIGHTPADDING', (0, 0), (-1, -1), 8),
-    ]))
-    story.append(meta_table)
-    story.append(Spacer(1, 8))
-
-    for tbl_idx, tbl_data in enumerate(get_proposal_tables(proposal)):
-        if tbl_idx > 0:
-            story.append(Spacer(1, 10))
-        items = tbl_data['items']
-        if tbl_data['has_dimensions_columns']:
-            rows = [
-                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', '', '', '', ''],
-                ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS'],
-            ]
-            for item in items:
-                rows.append([
-                    str(item.order),
-                    format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
-                    format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
-                    str(item.quantity),
-                    format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
-                    safe_p(item.description, table_desc_style),
-                    '',
-                ])
-            col_widths = [12 * mm, 18 * mm, 18 * mm, 12 * mm, 15 * mm, 86 * mm, 29 * mm]
-            table_style = [
-                ('SPAN', (0, 0), (-1, 0)),
-                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-                ('ALIGN', (0, 2), (4, -1), 'CENTER'),
-            ]
+    def _build_os_story(density, extra_row_pad=0.0):
+        if density == 0:
+            body_sz, body_ld = 10, 13.4
+            tbl_sz, tbl_ld, pad_v = 9.0, 11.2, 3
+            sp_sm, sp_md, sp_tbl = 5, 7, 9
+            meta_sz, meta_ld, meta_pad = 9.3, 12.8, 5
+            logo_w, logo_h = 27 * mm, 21 * mm
+        elif density == 1:
+            body_sz, body_ld = 9.5, 12.2
+            tbl_sz, tbl_ld, pad_v = 8.7, 10.6, 2.5
+            sp_sm, sp_md, sp_tbl = 3.5, 5, 7
+            meta_sz, meta_ld, meta_pad = 9.0, 12.0, 4.5
+            logo_w, logo_h = 25 * mm, 20 * mm
         else:
-            rows = [
-                [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', ''],
-                ['Item', 'Qtd', 'Descrição', 'OBS'],
-            ]
-            for item in items:
-                rows.append([str(item.order), str(item.quantity), safe_p(item.description, table_desc_style), ''])
-            col_widths = [14 * mm, 16 * mm, 128 * mm, 32 * mm]
-            table_style = [
-                ('SPAN', (0, 0), (-1, 0)),
-                ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
-                ('ALIGN', (0, 2), (1, -1), 'CENTER'),
-            ]
+            body_sz, body_ld = 9.1, 11.4
+            tbl_sz, tbl_ld, pad_v = 8.3, 10.0, 2
+            sp_sm, sp_md, sp_tbl = 2.5, 4, 5
+            meta_sz, meta_ld, meta_pad = 8.7, 11.2, 4
+            logo_w, logo_h = 23 * mm, 18 * mm
 
-        items_table = Table(rows, colWidths=col_widths, repeatRows=2)
-        items_table.setStyle(TableStyle([
-            *table_style,
-            ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
-            ('FONTNAME', (0, 1), (-1, -1), font_regular),
-            ('FONTNAME', (0, 1), (-1, 1), font_bold),
-            ('FONTSIZE', (0, 0), (-1, -1), 9.2),
-            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
-            ('TOPPADDING', (0, 0), (-1, 0), 4),
-            ('BOTTOMPADDING', (0, 0), (-1, 0), 4),
-            ('TOPPADDING', (0, 1), (-1, -1), 3),
-            ('BOTTOMPADDING', (0, 1), (-1, -1), 3),
-            ('LEFTPADDING', (0, 0), (-1, -1), 5),
-            ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+        normal = ParagraphStyle(
+            f'PrumoOSNormal_{density}',
+            parent=styles['Normal'],
+            fontName=font_regular,
+            fontSize=body_sz,
+            leading=body_ld,
+            textColor=colors.HexColor('#111111'),
+        )
+        justify_style = ParagraphStyle(
+            f'PrumoOSJustify_{density}',
+            parent=normal,
+            alignment=TA_JUSTIFY,
+            spaceAfter=sp_sm * 0.6,
+        )
+        intro_style = ParagraphStyle(
+            f'PrumoOSIntro_{density}',
+            parent=justify_style,
+            firstLineIndent=12.5 * mm,
+        )
+        norm_bullet_style = ParagraphStyle(
+            f'PrumoOSNormBullet_{density}',
+            parent=normal,
+            leftIndent=10,
+            bulletIndent=0,
+            spaceAfter=1.5,
+        )
+        bold_style = ParagraphStyle(
+            f'PrumoOSBold_{density}',
+            parent=normal,
+            fontName=font_bold,
+        )
+        center_banner_style = ParagraphStyle(
+            f'PrumoOSCenterBanner_{density}',
+            parent=bold_style,
+            alignment=TA_CENTER,
+            fontSize=tbl_sz + 1.0,
+            textColor=colors.HexColor('#1e3a8a'),
+        )
+        table_desc_style = ParagraphStyle(
+            f'PrumoOSTableDesc_{density}',
+            parent=normal,
+            fontName=font_regular,
+            fontSize=tbl_sz,
+            leading=tbl_ld,
+        )
+        heading_style = ParagraphStyle(
+            f'PrumoOSHeading_{density}',
+            parent=normal,
+            fontName=font_bold,
+            fontSize=body_sz,
+            spaceBefore=sp_md * 0.7,
+            spaceAfter=2,
+        )
+        ref_style = ParagraphStyle(
+            f'PrumoOSRef_{density}',
+            parent=normal,
+            fontName=font_bold,
+            fontSize=11,
+            textColor=colors.HexColor('#1e3a8a'),
+            spaceAfter=5,
+        )
+        meta_style = ParagraphStyle(
+            f'PrumoOSMeta_{density}',
+            parent=normal,
+            fontSize=meta_sz,
+            leading=meta_ld,
+            spaceBefore=0,
+            spaceAfter=1,
+        )
+
+        def safe_p(txt, style=normal):
+            return Paragraph(xml_escape(txt).replace('\n', '<br/>'), style)
+
+        s = []
+        client_block = Paragraph('<br/>'.join(header_lines_upper), normal)
+        logo_cell = Paragraph(f'<b>{xml_escape(company.company_name)}</b>', ref_style)
+        if logo_buf is not None:
+            try:
+                logo_buf.seek(0)
+                logo_cell = RLImage(logo_buf, width=logo_w, height=logo_h, kind='proportional')
+            except Exception:
+                pass
+
+        header_table = Table([[logo_cell, client_block]], colWidths=[32 * mm, 158 * mm])
+        header_table.setStyle(TableStyle([
+            ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+            ('LEFTPADDING', (0, 0), (-1, -1), 0),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 4),
         ]))
-        story.append(items_table)
+        s.append(header_table)
+        s.append(Spacer(1, sp_md))
 
-    doc.build(story, canvasmaker=_OSNumberedCanvas)
+        s.append(safe_p(f'{proposal.city}, {format_date_ptbr(proposal.issue_date)}.'))
+        s.append(Spacer(1, sp_sm))
+        s.append(Paragraph(f'<u><b>{xml_escape(proposal.title.upper())}</b></u>', heading_style))
+        s.append(Spacer(1, 2))
+
+        if intro:
+            s.append(safe_p(intro, intro_style))
+            s.append(Spacer(1, sp_sm))
+
+        if norms:
+            s.append(Paragraph('<u>NORMAS REGULAMENTADORAS EXIGIDAS:</u>', heading_style))
+            for line in _split_lines(norms):
+                clean = line.lstrip('-• ').strip()
+                s.append(Paragraph(xml_escape(clean), norm_bullet_style, bulletText='-'))
+            s.append(Spacer(1, sp_sm))
+
+        if comp:
+            s.append(Paragraph('<u>COMPOSIÇÃO/ESPECIFICAÇÕES TÉCNICAS:</u>', heading_style))
+            for line in _split_lines(comp):
+                s.append(safe_p(line, justify_style))
+            s.append(Spacer(1, sp_sm))
+
+        meta_rows = [[
+            Paragraph(
+                f'<b>DATA DO ACEITE:</b> {xml_escape(format_acceptance_date_br(proposal))}<br/>'
+                f'<b>PRAZO DE RECEBIMENTO DO MATERIAL:</b> {xml_escape(format_material_deadline_text(proposal))}<br/>'
+                f'<b>PRAZO DE INSTALAÇÃO:</b> {xml_escape(format_installation_deadline_text(proposal))}',
+                meta_style,
+            )
+        ]]
+        meta_table = Table(meta_rows, colWidths=[190 * mm])
+        meta_table.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, -1), colors.HexColor('#f8fafc')),
+            ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#cbd5e1')),
+            ('TOPPADDING', (0, 0), (-1, -1), meta_pad),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), meta_pad),
+            ('LEFTPADDING', (0, 0), (-1, -1), 7),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 7),
+        ]))
+        s.append(meta_table)
+        s.append(Spacer(1, sp_md))
+
+        if os_obs:
+            os_obs_style = ParagraphStyle(
+                f'PrumoOSObservations_{density}',
+                parent=normal,
+                fontName=font_bold,
+                fontSize=meta_sz,
+                leading=meta_ld,
+                alignment=TA_JUSTIFY,
+                spaceBefore=0,
+                spaceAfter=1.5,
+            )
+            s.append(Paragraph('<u><b>OBSERVAÇÕES DA ORDEM DE SERVIÇO:</b></u>', heading_style))
+            for line in _split_lines(os_obs):
+                s.append(safe_p(line.upper(), os_obs_style))
+            s.append(Spacer(1, sp_sm))
+
+        for tbl_idx, tbl_data in enumerate(tables_list):
+            if tbl_idx > 0:
+                s.append(Spacer(1, sp_tbl))
+            items = tbl_data['items']
+            if tbl_data['has_dimensions_columns']:
+                rows = [
+                    [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', '', '', '', ''],
+                    ['Item', 'Largura', 'Altura', 'Qtd', 'm²', 'Descrição', 'OBS'],
+                ]
+                for item in items:
+                    rows.append([
+                        str(item.order),
+                        format_decimal_ptbr(item.width, 3) if item.width is not None else '-',
+                        format_decimal_ptbr(item.height, 3) if item.height is not None else '-',
+                        str(item.quantity),
+                        format_decimal_ptbr(item.area_m2, 2) if item.area_m2 is not None else '-',
+                        safe_p(item.description, table_desc_style),
+                        '',
+                    ])
+                col_widths = [10 * mm, 15 * mm, 15 * mm, 10 * mm, 13 * mm, 101 * mm, 26 * mm]
+                table_style = [
+                    ('SPAN', (0, 0), (-1, 0)),
+                    ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                    ('ALIGN', (0, 2), (4, -1), 'CENTER'),
+                ]
+            else:
+                rows = [
+                    [Paragraph(f'<b>{xml_escape(tbl_data["title"])}</b>', center_banner_style), '', '', ''],
+                    ['Item', 'Qtd', 'Descrição', 'OBS'],
+                ]
+                for item in items:
+                    rows.append([str(item.order), str(item.quantity), safe_p(item.description, table_desc_style), ''])
+                col_widths = [12 * mm, 14 * mm, 136 * mm, 28 * mm]
+                table_style = [
+                    ('SPAN', (0, 0), (-1, 0)),
+                    ('ALIGN', (0, 0), (-1, 1), 'CENTER'),
+                    ('ALIGN', (0, 2), (1, -1), 'CENTER'),
+                ]
+
+            items_table = Table(rows, colWidths=col_widths, repeatRows=2)
+            items_table.setStyle(TableStyle([
+                *table_style,
+                ('GRID', (0, 0), (-1, -1), 0.6, colors.black),
+                ('FONTNAME', (0, 1), (-1, -1), font_regular),
+                ('FONTNAME', (0, 1), (-1, 1), font_bold),
+                ('FONTSIZE', (0, 0), (-1, -1), tbl_sz),
+                ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#f1f5f9')),
+                ('TOPPADDING', (0, 0), (-1, 0), pad_v + 1),
+                ('BOTTOMPADDING', (0, 0), (-1, 0), pad_v + 1),
+                ('TOPPADDING', (0, 1), (-1, -1), pad_v),
+                ('BOTTOMPADDING', (0, 1), (-1, -1), pad_v),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4),
+                ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+            ] + ([
+                ('TOPPADDING', (0, 2), (-1, -1), pad_v + extra_row_pad),
+                ('BOTTOMPADDING', (0, 2), (-1, -1), pad_v + extra_row_pad),
+            ] if extra_row_pad > 0 and len(rows) > 2 else [])))
+            s.append(items_table)
+        return s
+
+    frame_w = doc.width - 12.0
+    frame_h = doc.height - 12.0
+    usable_h = frame_h - 2.0
+
+    def _measure_story_height(story_items):
+        total = 0.0
+        prev_after = 0.0
+        for idx, flw in enumerate(story_items):
+            if idx > 0:
+                curr_before = float(flw.getSpaceBefore() or 0.0) if hasattr(flw, 'getSpaceBefore') else 0.0
+                total += max(prev_after, curr_before)
+            _, fh = flw.wrap(frame_w, frame_h)
+            total += float(fh or 0.0)
+            prev_after = float(flw.getSpaceAfter() or 0.0) if hasattr(flw, 'getSpaceAfter') else 0.0
+        return total
+
+    chosen_story = None
+    for level in (0, 1, 2):
+        candidate = _build_os_story(level)
+        h = _measure_story_height(candidate)
+        if h <= usable_h:
+            if level == 0 and (usable_h - h) > 10:
+                total_item_rows = sum(len(t['items']) for t in tables_list)
+                if total_item_rows > 0:
+                    extra_pad = min(10.0, (usable_h - h - 6.0) / (total_item_rows * 2.0))
+                    if extra_pad >= 0.5:
+                        expanded = _build_os_story(0, extra_row_pad=extra_pad)
+                        h_exp = _measure_story_height(expanded)
+                        if h_exp <= usable_h:
+                            candidate = expanded
+            chosen_story = candidate
+            break
+    if chosen_story is None:
+        compact = _build_os_story(2)
+        h2 = _measure_story_height(compact)
+        if h2 <= usable_h * 1.16:
+            chosen_story = [KeepInFrame(frame_w, frame_h, compact, mode='shrink', hAlign='LEFT', vAlign='TOP')]
+        else:
+            chosen_story = _build_os_story(1)
+
+    doc.build(chosen_story, canvasmaker=_OSNumberedCanvas)
     return buf.getvalue()
 
 
@@ -2306,6 +2446,11 @@ def _generate_pure_service_order_docx_bytes(proposal, company):
         (f'PRAZO DE RECEBIMENTO DO MATERIAL: {format_material_deadline_text(proposal)}', False),
         (f'PRAZO DE INSTALAÇÃO: {format_installation_deadline_text(proposal)}', False),
     ])
+    os_obs = render_proposal_text(proposal.service_order_observations, proposal, company)
+    if os_obs:
+        paragraphs.append(('OBSERVAÇÕES DA ORDEM DE SERVIÇO:', True))
+        for line in _split_lines(os_obs):
+            paragraphs.append((line.upper(), True))
 
     p_xml = []
     for text, is_bold in paragraphs:
@@ -2495,6 +2640,23 @@ def generate_service_order_docx(proposal, company):
     mp.add_run(f'{format_material_deadline_text(proposal)}\n')
     mp.add_run('PRAZO DE INSTALAÇÃO: ').bold = True
     mp.add_run(format_installation_deadline_text(proposal))
+
+    os_obs = render_proposal_text(proposal.service_order_observations, proposal, company)
+    if os_obs:
+        p_obs = doc.add_paragraph()
+        p_obs.paragraph_format.space_before = Pt(4)
+        p_obs.paragraph_format.space_after = Pt(2)
+        r_obs = p_obs.add_run('OBSERVAÇÕES DA ORDEM DE SERVIÇO:')
+        r_obs.bold = True
+        r_obs.underline = True
+        for line in _split_lines(os_obs):
+            po_line = doc.add_paragraph()
+            po_line.paragraph_format.space_before = Pt(0)
+            po_line.paragraph_format.space_after = Pt(1.5)
+            po_line.paragraph_format.line_spacing = 1.05
+            ro_line = po_line.add_run(line.upper())
+            ro_line.bold = True
+            ro_line.font.size = Pt(9.5)
 
     doc.add_paragraph('')
 

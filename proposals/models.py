@@ -110,6 +110,22 @@ class Proposal(models.Model):
     client = models.ForeignKey(
         Client, on_delete=models.PROTECT, related_name='proposals', verbose_name='Cliente'
     )
+    construction_company = models.ForeignKey(
+        'clients.ConstructionCompany',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='proposals',
+        verbose_name='Construtora',
+    )
+    enterprise = models.ForeignKey(
+        'clients.Enterprise',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='proposals',
+        verbose_name='Empreendimento / Obra',
+    )
     responsible_company_name = models.CharField('Empresa Responsável', max_length=200, blank=True)
     responsible_company_cnpj = models.CharField('CNPJ da Empresa', max_length=30, blank=True)
     condominium_name = models.CharField('Condomínio', max_length=200, blank=True)
@@ -131,6 +147,7 @@ class Proposal(models.Model):
         'Informações Importantes', blank=True, default=DEFAULT_IMPORTANT_NOTES
     )
     observations = models.TextField('Observações', blank=True)
+    service_order_observations = models.TextField('Observações da Ordem de Serviço', blank=True)
 
     entry_percent = models.DecimalField(
         'Entrada (%)',
@@ -227,7 +244,7 @@ class Proposal(models.Model):
         return add_business_days(mat_date, self.installation_deadline_days)
 
     @property
-    def total_value(self) -> Decimal:
+    def tables_total_value(self) -> Decimal:
         db_tables = list(self.tables.prefetch_related('items').all())
         if db_tables and any(t.role == 'option' for t in db_tables):
             main_sum = sum(
@@ -242,6 +259,12 @@ class Proposal(models.Model):
             opt_sum = first_option.subtotal_value if first_option else Decimal('0.00')
             return main_sum + orphan_sum + opt_sum
         return sum((item.total_price for item in self.items.all()), Decimal('0.00'))
+
+    @property
+    def total_value(self) -> Decimal:
+        if self.custom_cash_value is not None:
+            return self.custom_cash_value
+        return self.tables_total_value
 
     @property
     def entry_value(self) -> Decimal:
@@ -259,8 +282,6 @@ class Proposal(models.Model):
 
     @property
     def cash_value(self) -> Decimal:
-        if self.custom_cash_value is not None:
-            return self.custom_cash_value
         factor = Decimal('1') - (self.cash_discount_percent / Decimal('100'))
         return (self.total_value * factor).quantize(Decimal('0.01'))
 

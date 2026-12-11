@@ -114,7 +114,11 @@
     if (!raw) return 0;
     const str = String(raw).trim().replace(/\s/g, '');
     if (!str) return 0;
-    const normalized = str.includes(',') ? str.replace(/\./g, '').replace(',', '.') : str;
+    const normalized = str.includes(',')
+      ? str.replace(/\./g, '').replace(',', '.')
+      : /^\d{1,3}(\.\d{3})+$/.test(str)
+        ? str.replace(/\./g, '')
+        : str;
     const val = parseFloat(normalized);
     return Number.isFinite(val) ? Math.max(0, val) : 0;
   }
@@ -137,7 +141,7 @@
     }
     if (
       (e.target.matches('input[type="number"]') ||
-        e.target.matches('[name="item_width[]"], [name="item_height[]"], [name="item_price[]"], [name="item_price_m2[]"]')) &&
+        e.target.matches('[name="item_width[]"], [name="item_height[]"], [name="item_price[]"], [name="item_price_m2[]"], [name="custom_cash_value"]')) &&
       (e.key === '-' || e.key === 'Subtract')
     ) {
       e.preventDefault();
@@ -159,13 +163,7 @@
       intPart = str.slice(0, idx).replace(/\./g, '');
       decPart = str.slice(idx + 1).replace(/[.,]/g, '');
     } else {
-      const dotParts = str.split('.');
-      if (dotParts.length === 2 && dotParts[1].length > 0 && dotParts[1].length !== 3) {
-        intPart = dotParts[0];
-        decPart = dotParts[1];
-      } else {
-        intPart = str.replace(/\./g, '');
-      }
+      intPart = str.replace(/\./g, '');
     }
 
     intPart = intPart.replace(/^0+(?=\d)/, '') || '0';
@@ -227,7 +225,7 @@
         e.target.value = formatted;
       }
     }
-  });
+  }, true);
 
   document.addEventListener('blur', function (e) {
     if (e.target.matches && e.target.matches(thousandsSelector)) {
@@ -346,6 +344,52 @@
   const addRecipientBtn = document.getElementById('add-recipient-btn');
   const hiddenClientNameInput = document.querySelector('[name="client_name"]');
   const clientDatalist = document.getElementById('clients-datalist');
+  const builderDatalist = document.getElementById('builders-datalist');
+  const enterpriseDatalist = document.getElementById('enterprises-datalist');
+
+  const builderNameInput = document.querySelector('[name="responsible_company_name"]');
+  const builderCnpjInput = document.querySelector('[name="responsible_company_cnpj"]');
+  const obraInput = document.querySelector('[name="client_building"]');
+
+  if (builderNameInput && builderDatalist) {
+    const syncBuilderFromDatalist = () => {
+      const val = builderNameInput.value.trim().toLowerCase();
+      if (!val) return;
+      const match = Array.from(builderDatalist.options).find(
+        (opt) => (opt.value || '').trim().toLowerCase() === val
+      );
+      if (match && builderCnpjInput && !builderCnpjInput.value.trim() && match.dataset.cnpj) {
+        builderCnpjInput.value = match.dataset.cnpj;
+      }
+    };
+    builderNameInput.addEventListener('change', syncBuilderFromDatalist);
+    builderNameInput.addEventListener('input', syncBuilderFromDatalist);
+  }
+
+  if (obraInput && enterpriseDatalist) {
+    const syncEnterpriseFromDatalist = () => {
+      const val = obraInput.value.trim().toLowerCase();
+      if (!val) return;
+      const match = Array.from(enterpriseDatalist.options).find(
+        (opt) => (opt.value || '').trim().toLowerCase() === val
+      );
+      if (!match) return;
+      const setIfEmpty = (fieldName, dataVal) => {
+        const el = document.querySelector(`[name="${fieldName}"]`);
+        if (el && !el.value.trim() && dataVal) {
+          el.value = dataVal;
+        }
+      };
+      setIfEmpty('responsible_company_name', match.dataset.builder);
+      setIfEmpty('responsible_company_cnpj', match.dataset.cnpj);
+      setIfEmpty('client_address', match.dataset.address);
+      setIfEmpty('client_neighborhood', match.dataset.neighborhood);
+      setIfEmpty('client_city', match.dataset.city);
+      setIfEmpty('client_state', match.dataset.state);
+    };
+    obraInput.addEventListener('change', syncEnterpriseFromDatalist);
+    obraInput.addEventListener('input', syncEnterpriseFromDatalist);
+  }
 
   const syncHiddenClientName = () => {
     if (!recipientsList || !hiddenClientNameInput) return;
@@ -971,20 +1015,23 @@
 
   function updatePaymentSummaryDisplay(grandTotal) {
     const { entryPct, installments, discPct, customCashRaw } = getPaymentParams();
+    const hasManualTotal = Boolean(customCashRaw && String(customCashRaw).trim() !== '');
+    const effectiveTotal = hasManualTotal ? parseBrNumber(customCashRaw) : grandTotal;
 
-    const entryVal = grandTotal * (entryPct / 100);
-    const remVal = Math.max(0, grandTotal - entryVal);
+    const entryVal = effectiveTotal * (entryPct / 100);
+    const remVal = Math.max(0, effectiveTotal - entryVal);
+    const cashVal = Math.max(0, effectiveTotal * (1 - Math.min(100, discPct) / 100));
 
     const totalEl = document.getElementById('live-total-display');
     const entryLabelEl = document.getElementById('live-entry-label');
     const entryEl = document.getElementById('live-entry-display');
     const cashEl = document.getElementById('live-cash-display');
-    if (totalEl) totalEl.textContent = 'R$ ' + formatBr(grandTotal);
+    if (totalEl) totalEl.textContent = 'R$ ' + formatBr(effectiveTotal);
     if (entryEl) {
       if (entryPct <= 0) {
         if (entryLabelEl) entryLabelEl.textContent = 'Parcelado:';
         const vezWord = installments === 1 ? 'vez' : 'vezes';
-        entryEl.textContent = `${installments} ${vezWord} de R$ ${formatBr(grandTotal / installments)}`;
+        entryEl.textContent = `${installments} ${vezWord} de R$ ${formatBr(effectiveTotal / installments)}`;
       } else {
         if (entryLabelEl) entryLabelEl.textContent = 'Entrada:';
         entryEl.textContent = installments > 1
@@ -993,9 +1040,6 @@
       }
     }
     if (cashEl) {
-      const cashVal = customCashRaw && String(customCashRaw).trim() !== ''
-        ? parseBrNumber(customCashRaw)
-        : Math.max(0, grandTotal * (1 - Math.min(100, discPct) / 100));
       cashEl.textContent = 'R$ ' + formatBr(cashVal);
     }
   }
@@ -1347,11 +1391,21 @@
   const paymentStepForm = document.getElementById('proposal-payment-form');
   if (paymentStepForm) {
     const paymentTotal = parseFloat(paymentStepForm.dataset.proposalTotal || '0') || 0;
+    const optSummaryPanel = document.getElementById('payment-options-summary');
+    const optSticky = document.getElementById('sticky-options-totals');
+    const defSticky = document.getElementById('sticky-default-totals');
+
     const recalcPaymentStep = () => {
+      const { entryPct, installments, discPct, customCashRaw } = getPaymentParams();
+      const hasManualTotal = Boolean(customCashRaw && String(customCashRaw).trim() !== '');
       updatePaymentSummaryDisplay(paymentTotal);
+
       const optRows = paymentStepForm.querySelectorAll('.payment-option-row[data-scenario-total]');
-      if (optRows.length > 0) {
-        const { entryPct, installments, discPct } = getPaymentParams();
+      if (optSummaryPanel) optSummaryPanel.style.display = hasManualTotal ? 'none' : '';
+      if (optSticky) optSticky.style.display = (optRows.length > 0 && !hasManualTotal) ? '' : 'none';
+      if (defSticky) defSticky.style.display = (optRows.length > 0 && !hasManualTotal) ? 'none' : '';
+
+      if (optRows.length > 0 && !hasManualTotal) {
         optRows.forEach((row) => {
           const scTotal = parseFloat(row.dataset.scenarioTotal || '0') || 0;
           const entryVal = scTotal * (entryPct / 100);
@@ -1398,9 +1452,9 @@
     const flowMode = pagesContainer.dataset.flowMode || 'proposal';
     const pages = [];
 
-    const createPage = () => {
+    const createPage = (extraClass = '') => {
       const page = document.createElement('article');
-      page.className = 'a4-page';
+      page.className = extraClass ? `a4-page ${extraClass}` : 'a4-page';
       page.innerHTML = `
         <div class="a4-page-header">
           <div class="a4-ref"></div>
@@ -1423,8 +1477,8 @@
       return pageEl.clientHeight - padV - headerH - 2;
     };
 
-    const appendBlocksPaginated = (blocksToAppend, initialPage) => {
-      let currentPage = initialPage || createPage();
+    const appendBlocksPaginated = (blocksToAppend, initialPage, pageClass = '') => {
+      let currentPage = initialPage || createPage(pageClass);
       let currentBody = currentPage.querySelector('.a4-page-body');
       let maxH = getMaxBodyHeight(currentPage);
 
@@ -1451,7 +1505,7 @@
           let chunk = startNewTableChunk();
           if (currentBody.offsetHeight > maxH && currentBody.children.length > 1) {
             chunk.wrap.remove();
-            currentPage = createPage();
+            currentPage = createPage(pageClass);
             currentBody = currentPage.querySelector('.a4-page-body');
             maxH = getMaxBodyHeight(currentPage);
             chunk = startNewTableChunk();
@@ -1465,7 +1519,7 @@
                 chunk.wrap.remove();
               }
               if (currentBody.children.length > 0) {
-                currentPage = createPage();
+                currentPage = createPage(pageClass);
                 currentBody = currentPage.querySelector('.a4-page-body');
                 maxH = getMaxBodyHeight(currentPage);
               }
@@ -1480,7 +1534,7 @@
         currentBody.appendChild(clone);
         if (currentBody.offsetHeight > maxH && currentBody.children.length > 1) {
           currentBody.removeChild(clone);
-          currentPage = createPage();
+          currentPage = createPage(pageClass);
           currentBody = currentPage.querySelector('.a4-page-body');
           maxH = getMaxBodyHeight(currentPage);
           currentBody.appendChild(clone);
@@ -1490,7 +1544,79 @@
 
     const blocks = Array.from(sourceContent.children);
     if (flowMode === 'continuous') {
-      appendBlocksPaginated(blocks, createPage());
+      const singlePage = createPage();
+      const singleBody = singlePage.querySelector('.a4-page-body');
+
+      blocks.forEach((block) => {
+        singleBody.appendChild(block.cloneNode(true));
+      });
+
+      const fits = () => singleBody.scrollHeight <= getMaxBodyHeight(singlePage);
+
+      if (!fits()) {
+        singlePage.classList.add('a4-os-compact-1');
+      }
+      if (!fits()) {
+        singlePage.classList.remove('a4-os-compact-1');
+        singlePage.classList.add('a4-os-compact-2');
+      }
+
+      const maxH = getMaxBodyHeight(singlePage);
+      if (!fits()) {
+        if (singleBody.scrollHeight * 0.86 <= maxH) {
+          let low = 0.86;
+          let high = 1.0;
+          for (let i = 0; i < 8; i++) {
+            const mid = (low + high) / 2;
+            singleBody.style.transformOrigin = 'top left';
+            singleBody.style.width = `${(100 / mid).toFixed(3)}%`;
+            singleBody.style.transform = `scale(${mid.toFixed(4)})`;
+            if (singleBody.scrollHeight * mid <= maxH) {
+              low = mid;
+            } else {
+              high = mid;
+            }
+          }
+          singleBody.style.transformOrigin = 'top left';
+          singleBody.style.width = `${(100 / low).toFixed(3)}%`;
+          singleBody.style.transform = `scale(${low.toFixed(4)})`;
+        } else {
+          pagesContainer.innerHTML = '';
+          pages.length = 0;
+          appendBlocksPaginated(blocks, createPage('a4-os-compact-1'), 'a4-os-compact-1');
+        }
+      } else {
+        const remaining = maxH - singleBody.scrollHeight;
+        if (remaining > 12) {
+          const rows = singleBody.querySelectorAll('.a4-table tbody tr');
+          const rowCount = rows.length;
+          if (rowCount > 0) {
+            let extraPerSide = Math.min(14, Math.floor((remaining - 8) / (rowCount * 2)));
+            const cells = Array.from(singleBody.querySelectorAll('.a4-table tbody td'));
+            const basePads = cells.map((td) => {
+              const cs = window.getComputedStyle(td);
+              return {
+                top: parseFloat(cs.paddingTop) || 3,
+                bottom: parseFloat(cs.paddingBottom) || 3,
+              };
+            });
+            while (extraPerSide >= 1) {
+              cells.forEach((td, idx) => {
+                td.style.paddingTop = `${basePads[idx].top + extraPerSide}px`;
+                td.style.paddingBottom = `${basePads[idx].bottom + extraPerSide}px`;
+              });
+              if (fits()) break;
+              extraPerSide = Math.floor(extraPerSide / 2);
+            }
+            if (extraPerSide < 1) {
+              cells.forEach((td) => {
+                td.style.paddingTop = '';
+                td.style.paddingBottom = '';
+              });
+            }
+          }
+        }
+      }
     } else {
       const tableIdx = blocks.findIndex((b) => b.classList.contains('a4-table-block'));
       const scopeBlocks = tableIdx === -1 ? blocks : blocks.slice(0, tableIdx);

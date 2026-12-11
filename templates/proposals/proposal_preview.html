@@ -92,7 +92,9 @@
     {% endif %}
     <div class="a4-block a4-payment-item {% if option_scenarios %}a4-payment-gap-before{% endif %}">2. <u>FORMA DE PAGAMENTO:</u></div>
     <div class="a4-block a4-payment-sub">{{ simplified_installment_html|safe }}</div>
-    <div class="a4-block a4-payment-sub">{{ simplified_cash_html|safe }}</div>
+    {% if simplified_cash_html %}
+      <div class="a4-block a4-payment-sub">{{ simplified_cash_html|safe }}</div>
+    {% endif %}
     <div class="a4-block a4-payment-item a4-payment-deadline-item">3. <u>PRAZO PARA RECEBIMENTO DE MATERIAL:</u> {{ material_deadline_display }}</div>
     <div class="a4-block a4-payment-item a4-payment-deadline-item">4. <u>PRAZO DE INSTALAÇÃO DAS ESQUADRIAS:</u> {{ installation_deadline_display }}</div>
     <div class="a4-block a4-payment-item a4-payment-deadline-item">5. <u>VALIDADE DA PROPOSTA:</u> {{ proposal.validity_days }} dias.</div>
@@ -155,6 +157,13 @@
               <td class="a4-center"><strong>{% if has_multiple_tables %}Subtotal{% else %}Total{% endif %}</strong></td>
               <td class="a4-right"><strong>{{ tbl.formatted_subtotal }}</strong></td>
             </tr>
+            {% if not has_multiple_tables and has_manual_total %}
+              <tr>
+                <td colspan="{% if tbl.has_dimensions_columns %}5{% else %}2{% endif %}"></td>
+                <td class="a4-center"><strong>Total com desconto</strong></td>
+                <td class="a4-right"><strong>{{ formatted_manual_total }}</strong></td>
+              </tr>
+            {% endif %}
           </tbody>
         </table>
       </div>
@@ -181,8 +190,14 @@
     {% elif has_multiple_tables %}
       <div class="a4-block a4-grand-total">
         <span>TOTAL GERAL DA PROPOSTA</span>
-        <strong>{{ formatted_total }}</strong>
+        <strong>{% if has_manual_total %}{{ formatted_tables_total }}{% else %}{{ formatted_total }}{% endif %}</strong>
       </div>
+      {% if has_manual_total %}
+        <div class="a4-block a4-grand-total">
+          <span>TOTAL COM DESCONTO</span>
+          <strong>{{ formatted_manual_total }}</strong>
+        </div>
+      {% endif %}
     {% endif %}
 
     <div class="a4-block a4-signatures">

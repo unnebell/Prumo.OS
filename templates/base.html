@@ -36,6 +36,9 @@
         <a class="nav-link {% if request.resolver_match.app_name == 'clients' %}active{% endif %}" href="{% url 'clients:list' %}">
           Clientes
         </a>
+        <a class="nav-link {% if request.resolver_match.app_name == 'builders' %}active{% endif %}" href="{% url 'builders:list' %}">
+          Construtoras
+        </a>
         <a class="nav-link {% if request.resolver_match.url_name == 'users' %}active{% endif %}" href="{% url 'core:users' %}">
           Usuários
         </a>
@@ -127,7 +130,7 @@
   </div>
 
   <script src="https://unpkg.com/htmx.org@2.0.4"></script>
-  <script src="{% static 'js/app.js' %}?v=20261211g"></script>
+  <script src="{% static 'js/app.js' %}?v=20261211m"></script>
   {% block extra_js %}{% endblock %}
 </body>
 </html>

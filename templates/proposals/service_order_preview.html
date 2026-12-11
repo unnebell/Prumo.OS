@@ -5,7 +5,7 @@
 {% block topbar_title %}Ordem de Serviço: {{ proposal.reference_code }}{% endblock %}
 
 {% block extra_css %}
-<link rel="stylesheet" href="{% static 'css/print.css' %}?v=20261211f">
+<link rel="stylesheet" href="{% static 'css/print.css' %}?v=20261211h">
 {% endblock %}
 
 {% block content %}
@@ -23,6 +23,24 @@
     <a href="{% url 'proposals:service_order_pdf' proposal.pk %}" class="btn btn-primary">Baixar PDF (OS)</a>
     <a href="{% url 'proposals:service_order_docx' proposal.pk %}" class="btn">Baixar Word (.docx)</a>
   </div>
+</div>
+
+<div class="card no-print" style="margin-bottom:14px;">
+  <details class="minimal-details">
+    <summary class="minimal-details-summary">Observações da Ordem de Serviço</summary>
+    <form method="post" action="{% url 'proposals:service_order_observations' proposal.pk %}" style="margin-top:10px;" autocomplete="off">
+      {% csrf_token %}
+      <div class="form-group" style="margin-bottom:10px;">
+        <textarea name="service_order_observations"
+                  rows="3"
+                  class="input-inline"
+                  placeholder="Adicione observações específicas para produção/instalação na Ordem de Serviço...">{{ proposal.service_order_observations }}</textarea>
+      </div>
+      <div class="actions-row">
+        <button type="submit" class="btn btn-sm btn-primary">Salvar Observações da OS</button>
+      </div>
+    </form>
+  </details>
 </div>
 
 <div class="a4-workspace">
@@ -75,6 +93,13 @@
       <div><strong>PRAZO DE INSTALAÇÃO:</strong> {{ installation_deadline_display }}</div>
     </div>
 
+    {% if rendered_os_observations %}
+      <div class="a4-block a4-section-title">OBSERVAÇÕES DA ORDEM DE SERVIÇO:</div>
+      {% for line in rendered_os_observations %}
+        <div class="a4-block a4-observation-item">{{ line }}</div>
+      {% endfor %}
+    {% endif %}
+
     {% for tbl in tables %}
       <div class="a4-block a4-table-block">
         <table class="a4-table">
@@ -85,17 +110,17 @@
               </th>
             </tr>
             <tr>
-              <th style="width:36px;">Item</th>
+              <th style="width:28px;">Item</th>
               {% if tbl.has_dimensions_columns %}
-                <th style="width:62px;">Largura</th>
-                <th style="width:62px;">Altura</th>
+                <th style="width:50px;">Largura</th>
+                <th style="width:50px;">Altura</th>
               {% endif %}
-              <th style="width:38px;">Qtd</th>
+              <th style="width:30px;">Qtd</th>
               {% if tbl.has_dimensions_columns %}
-                <th style="width:52px;">m²</th>
+                <th style="width:42px;">m²</th>
               {% endif %}
               <th>Descrição</th>
-              <th style="width:98px;">OBS</th>
+              <th style="width:80px;">OBS</th>
             </tr>
           </thead>
           <tbody>

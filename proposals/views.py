@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
-from clients.models import Client
+from clients.models import Client, ConstructionCompany, Enterprise
 from core.models import CompanySettings, format_user_label
 
 from .forms import ProposalDocumentationForm, ProposalForm, ProposalPaymentForm
@@ -60,6 +60,8 @@ def _parse_decimal(raw_val, default=None):
         text = text.replace('.', '').replace(',', '.')
     elif ',' in text:
         text = text.replace(',', '.')
+    elif re.match(r'^\d{1,3}(\.\d{3})+$', text):
+        text = text.replace('.', '')
     try:
         return Decimal(text)
     except InvalidOperation:
@@ -412,6 +414,16 @@ def proposal_logs(request):
     )
 
 
+@require_POST
+def proposal_logs_clear(request):
+    if not request.user.is_superuser:
+        messages.error(request, 'Apenas o administrador (00 - admin) pode limpar os logs.')
+        return redirect('proposals:logs')
+    deleted_count, _ = ProposalLog.objects.all().delete()
+    messages.success(request, f'Logs de atividades limpos com sucesso ({deleted_count} registro(s) removido(s)).')
+    return redirect('proposals:logs')
+
+
 def _extract_recipients_from_post(request_post, include_empty=False):
     prefixes = request_post.getlist('recipient_prefix[]')
     names = request_post.getlist('recipient_name[]')
@@ -500,6 +512,46 @@ def _resolve_or_create_client(form, request_post):
     return client
 
 
+def _sync_proposal_builder_and_enterprise(proposal, form):
+    comp_name = (proposal.responsible_company_name or '').strip()
+    comp_cnpj = (proposal.responsible_company_cnpj or '').strip()
+    if not comp_name:
+        proposal.construction_company = None
+        proposal.enterprise = None
+        return
+
+    builder = ConstructionCompany.objects.filter(name__iexact=comp_name).first()
+    if not builder:
+        builder = ConstructionCompany.objects.create(
+            name=comp_name,
+            cnpj=comp_cnpj,
+            city=proposal.city or '',
+        )
+    elif comp_cnpj and not builder.cnpj:
+        builder.cnpj = comp_cnpj
+        builder.save(update_fields=['cnpj'])
+    proposal.construction_company = builder
+
+    obra_name = (form.cleaned_data.get('client_building') or '').strip()
+    if obra_name:
+        ent = Enterprise.objects.filter(
+            construction_company=builder,
+            name__iexact=obra_name,
+        ).first()
+        if not ent:
+            ent = Enterprise.objects.create(
+                construction_company=builder,
+                name=obra_name,
+                address=(form.cleaned_data.get('client_address') or '').strip(),
+                neighborhood=(form.cleaned_data.get('client_neighborhood') or '').strip(),
+                city=(form.cleaned_data.get('client_city') or '').strip() or (proposal.city or ''),
+                state=(form.cleaned_data.get('client_state') or '').strip().upper(),
+            )
+        proposal.enterprise = ent
+    else:
+        proposal.enterprise = None
+
+
 def _default_recipient_rows():
     return [{'prefix': 'At.', 'name': '', 'phone': '', 'email': ''}]
 
@@ -514,6 +566,7 @@ def proposal_create(request):
             with transaction.atomic():
                 proposal = form.save(commit=False)
                 proposal.client = _resolve_or_create_client(form, request.POST)
+                _sync_proposal_builder_and_enterprise(proposal, form)
                 if request.user.is_authenticated:
                     proposal.created_by = request.user
                     proposal.updated_by = request.user
@@ -540,7 +593,33 @@ def proposal_create(request):
             'technical_composition': DEFAULT_COMPOSITION_TEXT,
             'important_notes': DEFAULT_IMPORTANT_NOTES,
         }
+        enterprise_id = request.GET.get('enterprise')
+        builder_id = request.GET.get('builder')
         client_id = request.GET.get('client')
+        if enterprise_id and enterprise_id.isdigit():
+            ent_obj = Enterprise.objects.select_related('construction_company').filter(pk=int(enterprise_id)).first()
+            if ent_obj:
+                b_obj = ent_obj.construction_company
+                initial.update({
+                    'responsible_company_name': b_obj.name,
+                    'responsible_company_cnpj': b_obj.cnpj,
+                    'client_building': ent_obj.name,
+                    'client_address': ent_obj.address,
+                    'client_neighborhood': ent_obj.neighborhood,
+                    'client_city': ent_obj.city,
+                    'client_state': ent_obj.state,
+                })
+        elif builder_id and builder_id.isdigit():
+            b_obj = ConstructionCompany.objects.filter(pk=int(builder_id)).first()
+            if b_obj:
+                initial.update({
+                    'responsible_company_name': b_obj.name,
+                    'responsible_company_cnpj': b_obj.cnpj,
+                    'client_address': b_obj.address,
+                    'client_neighborhood': b_obj.neighborhood,
+                    'client_city': b_obj.city,
+                    'client_state': b_obj.state,
+                })
         if client_id and client_id.isdigit():
             c_obj = Client.objects.filter(pk=int(client_id)).first()
             if c_obj:
@@ -575,6 +654,8 @@ def proposal_create(request):
             'intro_modalities': INTRO_MODALITY_CHOICES,
             'composition_presets': COMPOSITION_PRESETS,
             'existing_clients': Client.objects.all(),
+            'existing_builders': ConstructionCompany.objects.all(),
+            'existing_enterprises': Enterprise.objects.select_related('construction_company').all(),
         },
     )
 
@@ -597,6 +678,7 @@ def proposal_edit(request, pk):
             with transaction.atomic():
                 proposal = form.save(commit=False)
                 proposal.client = _resolve_or_create_client(form, request.POST)
+                _sync_proposal_builder_and_enterprise(proposal, form)
                 if request.user.is_authenticated:
                     proposal.updated_by = request.user
                 if is_approving:
@@ -674,6 +756,8 @@ def proposal_edit(request, pk):
             'intro_modalities': INTRO_MODALITY_CHOICES,
             'composition_presets': COMPOSITION_PRESETS,
             'existing_clients': Client.objects.all(),
+            'existing_builders': ConstructionCompany.objects.all(),
+            'existing_enterprises': Enterprise.objects.select_related('construction_company').all(),
         },
     )
 
@@ -792,8 +876,8 @@ def proposal_payment_edit(request, pk):
         {
             'form': form,
             'proposal': proposal,
-            'option_scenarios': get_proposal_option_scenarios(proposal),
-            'total_value_raw': f'{proposal.total_value:.2f}',
+            'option_scenarios': get_proposal_option_scenarios(proposal, ignore_manual=True),
+            'total_value_raw': f'{proposal.tables_total_value:.2f}',
             'formatted_total': format_brl(proposal.total_value),
             'formatted_entry': format_brl(proposal.entry_value),
             'formatted_cash': format_brl(proposal.cash_value),
@@ -975,6 +1059,13 @@ def proposal_preview(request, pk):
             'simplified_installment_html': simplified_installment_html,
             'simplified_cash_html': simplified_cash_html,
             'has_multiple_tables': len(tables) > 1,
+            'has_manual_total': proposal.custom_cash_value is not None,
+            'formatted_tables_total': format_brl(proposal.tables_total_value),
+            'formatted_manual_total': (
+                format_brl(proposal.custom_cash_value)
+                if proposal.custom_cash_value is not None
+                else ''
+            ),
         },
     )
 
@@ -1056,11 +1147,35 @@ def service_order_preview(request, pk):
             'acceptance_date_display': format_acceptance_date_br(proposal),
             'material_deadline_display': format_material_deadline_text(proposal),
             'installation_deadline_display': format_installation_deadline_text(proposal),
+            'rendered_os_observations': [
+                line
+                for line in render_proposal_text(proposal.service_order_observations, proposal, company).splitlines()
+                if line.strip()
+            ],
             'items': items,
             'tables': tables,
             'has_multiple_tables': len(tables) > 1,
         },
     )
+
+
+@require_POST
+def service_order_update_observations(request, pk):
+    proposal = get_object_or_404(Proposal, pk=pk)
+    proposal.service_order_observations = (request.POST.get('service_order_observations') or '').strip()
+    if request.user.is_authenticated:
+        proposal.updated_by = request.user
+        proposal.save(update_fields=['service_order_observations', 'updated_by', 'updated_at'])
+    else:
+        proposal.save(update_fields=['service_order_observations', 'updated_at'])
+    _record_proposal_log(
+        request,
+        'updated',
+        proposal=proposal,
+        details='Observações da Ordem de Serviço atualizadas',
+    )
+    messages.success(request, 'Observações da Ordem de Serviço atualizadas com sucesso.')
+    return redirect('proposals:service_order_preview', pk=proposal.pk)
 
 
 def service_order_pdf(request, pk):
