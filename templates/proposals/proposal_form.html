@@ -50,6 +50,24 @@
     {% endfor %}
   </datalist>
 
+  <datalist id="builders-datalist">
+    {% for b in existing_builders %}
+      <option value="{{ b.name }}" data-cnpj="{{ b.cnpj }}"></option>
+    {% endfor %}
+  </datalist>
+
+  <datalist id="enterprises-datalist">
+    {% for ent in existing_enterprises %}
+      <option value="{{ ent.name }}"
+              data-builder="{{ ent.construction_company.name }}"
+              data-cnpj="{{ ent.construction_company.cnpj }}"
+              data-address="{{ ent.address }}"
+              data-neighborhood="{{ ent.neighborhood }}"
+              data-city="{{ ent.city }}"
+              data-state="{{ ent.state }}"></option>
+    {% endfor %}
+  </datalist>
+
   <datalist id="recipient-prefix-datalist">
     <option value="At."></option>
     <option value="ARQ."></option>

@@ -1,0 +1,167 @@
+{% extends 'base.html' %}
+{% load prumo_format %}
+
+{% block title %}{{ builder.name }} — Construtoras — Prumo.OS{% endblock %}
+{% block topbar_title %}Construtora: {{ builder.name }}{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>{{ builder.name }}</h1>
+    <p class="page-subtitle">
+      {% if builder.cnpj %}CNPJ: {{ builder.cnpj }} · {% endif %}
+      {{ builder.address }}{% if builder.full_city_state %}{% if builder.address %} — {% endif %}{{ builder.full_city_state }}{% endif %}
+    </p>
+  </div>
+  <div class="actions-row">
+    <a href="{% url 'builders:list' %}" class="btn">← Voltar</a>
+    <a href="{% url 'builders:enterprise_create' builder.pk %}" class="btn btn-primary">+ Novo Empreendimento</a>
+    <a href="{% url 'proposals:create' %}?builder={{ builder.pk }}" class="btn">+ Nova Proposta</a>
+    <a href="{% url 'builders:edit' builder.pk %}" class="btn">Editar Construtora</a>
+    <form method="post"
+          action="{% url 'builders:delete' builder.pk %}"
+          data-confirm="Deseja excluir a construtora {{ builder.name }}?"
+          data-confirm-title="Excluir construtora"
+          data-confirm-btn="Excluir">
+      {% csrf_token %}
+      <button type="submit" class="btn btn-danger">Excluir</button>
+    </form>
+  </div>
+</div>
+
+<div class="card">
+  <h2 class="card-title">Dados da Construtora</h2>
+  <div class="form-grid">
+    <div><strong>CNPJ:</strong> {{ builder.cnpj|default:"-" }}</div>
+    <div><strong>Telefone:</strong> {{ builder.phone|default:"-" }}</div>
+    <div><strong>E-mail:</strong> {{ builder.email|default:"-" }}</div>
+    <div><strong>Cidade/UF:</strong> {{ builder.full_city_state|default:"-" }}</div>
+    <div><strong>Empreendimentos:</strong> {{ enterprises|length }}</div>
+    <div><strong>Total de Propostas:</strong> {{ total_proposals }}</div>
+  </div>
+  {% if builder.notes %}
+    <p style="margin-top:12px;"><strong>Observações:</strong> {{ builder.notes }}</p>
+  {% endif %}
+</div>
+
+<div class="page-header" style="margin-top:20px;margin-bottom:12px;">
+  <div>
+    <h2 style="margin:0;font-size:1.12rem;">Empreendimentos ({{ enterprises|length }})</h2>
+    <p class="page-subtitle">Cada empreendimento reúne suas propostas técnicas/comerciais e ordens de serviço.</p>
+  </div>
+  <a href="{% url 'builders:enterprise_create' builder.pk %}" class="btn btn-sm btn-primary">+ Adicionar Empreendimento</a>
+</div>
+
+{% if enterprises %}
+  {% for ent in enterprises %}
+    <div class="card">
+      <div class="page-header" style="margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0;font-size:1.04rem;">{{ ent.name }}</h3>
+          <p class="page-subtitle" style="margin-top:2px;">
+            {% if ent.address or ent.full_city_state %}
+              {{ ent.address }}{% if ent.full_city_state %}{% if ent.address %} — {% endif %}{{ ent.full_city_state }}{% endif %}
+            {% else %}
+              Empreendimento cadastrado em {{ builder.name }}
+            {% endif %}
+          </p>
+        </div>
+        <div class="actions-row">
+          <a href="{% url 'proposals:create' %}?enterprise={{ ent.pk }}" class="btn btn-sm btn-primary">+ Nova Proposta</a>
+          <a href="{% url 'builders:enterprise_edit' ent.pk %}" class="btn btn-sm">Editar Obra</a>
+          <form method="post"
+                action="{% url 'builders:enterprise_delete' ent.pk %}"
+                class="action-inline-form"
+                data-confirm="Deseja excluir o empreendimento {{ ent.name }}?"
+                data-confirm-title="Excluir empreendimento"
+                data-confirm-btn="Excluir">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-sm btn-danger-ghost">Excluir</button>
+          </form>
+        </div>
+      </div>
+
+      {% if ent.notes %}
+        <p class="page-subtitle" style="margin-bottom:10px;"><strong>Obs.:</strong> {{ ent.notes }}</p>
+      {% endif %}
+
+      {% with ent_proposals=ent.proposals.all %}
+        {% if ent_proposals %}
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Referência</th>
+                  <th>Título</th>
+                  <th>Solicitante</th>
+                  <th>Emissão</th>
+                  <th>Status</th>
+                  <th>Valor Total</th>
+                  <th class="col-actions">Ações</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for prop in ent_proposals %}
+                  <tr>
+                    <td><strong>{{ prop.reference_code }}</strong></td>
+                    <td>{{ prop.title }}</td>
+                    <td>{{ prop.client.name|default:"-" }}</td>
+                    <td>{{ prop.issue_date|date:"d/m/Y" }}</td>
+                    <td><span class="badge badge-{{ prop.status }}">{{ prop.get_status_display }}</span></td>
+                    <td><strong>{{ prop.total_value|brl }}</strong></td>
+                    <td class="col-actions">
+                      {% include 'proposals/_proposal_actions.html' with prop=prop show_exports=True next_url=request.get_full_path %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="page-subtitle">Nenhuma proposta vinculada a este empreendimento ainda.</p>
+        {% endif %}
+      {% endwith %}
+    </div>
+  {% endfor %}
+{% else %}
+  <div class="card">
+    <p class="page-subtitle" style="margin:0;">Nenhum empreendimento cadastrado para esta construtora ainda. Clique em <strong>+ Novo Empreendimento</strong> para adicionar.</p>
+  </div>
+{% endif %}
+
+{% if unassigned_proposals %}
+  <div class="card" style="margin-top:16px;">
+    <h3 class="card-title">Propostas sem Empreendimento Específico ({{ unassigned_proposals|length }})</h3>
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Referência</th>
+            <th>Título</th>
+            <th>Solicitante</th>
+            <th>Emissão</th>
+            <th>Status</th>
+            <th>Valor Total</th>
+            <th class="col-actions">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for prop in unassigned_proposals %}
+            <tr>
+              <td><strong>{{ prop.reference_code }}</strong></td>
+              <td>{{ prop.title }}</td>
+              <td>{{ prop.client.name|default:"-" }}</td>
+              <td>{{ prop.issue_date|date:"d/m/Y" }}</td>
+              <td><span class="badge badge-{{ prop.status }}">{{ prop.get_status_display }}</span></td>
+              <td><strong>{{ prop.total_value|brl }}</strong></td>
+              <td class="col-actions">
+                {% include 'proposals/_proposal_actions.html' with prop=prop show_exports=True next_url=request.get_full_path %}
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+{% endif %}
+{% endblock %}

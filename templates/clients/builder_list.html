@@ -1,0 +1,79 @@
+{% extends 'base.html' %}
+
+{% block title %}Construtoras — Prumo.OS{% endblock %}
+{% block topbar_title %}Construtoras{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Construtoras</h1>
+    <p class="page-subtitle">Gerencie construtoras, seus empreendimentos e as propostas vinculadas a cada obra.</p>
+  </div>
+  <a href="{% url 'builders:create' %}" class="btn btn-primary">+ Nova Construtora</a>
+</div>
+
+<div class="card">
+  <form method="get" class="actions-row" style="margin-bottom:14px;">
+    <input type="text" name="q" value="{{ query }}" placeholder="Buscar por construtora, CNPJ, cidade ou empreendimento..." class="input-inline" style="max-width:440px;">
+    <button type="submit" class="btn">Buscar</button>
+    {% if query %}<a href="{% url 'builders:list' %}" class="btn">Limpar</a>{% endif %}
+  </form>
+
+  {% if builders %}
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Construtora</th>
+            <th>CNPJ</th>
+            <th>Cidade / UF</th>
+            <th>Empreendimentos</th>
+            <th>Propostas</th>
+            <th class="col-actions">Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for builder in builders %}
+            <tr>
+              <td><a href="{% url 'builders:detail' builder.pk %}"><strong>{{ builder.name }}</strong></a></td>
+              <td>{{ builder.cnpj|default:"-" }}</td>
+              <td>{{ builder.full_city_state|default:"-" }}</td>
+              <td><span class="badge">{{ builder.enterprises_count }}</span></td>
+              <td><span class="badge">{{ builder.proposals_count }}</span></td>
+              <td class="col-actions">
+                <div class="proposal-actions">
+                  <a href="{% url 'builders:detail' builder.pk %}" class="action-btn action-btn-primary">Empreendimentos</a>
+                  <a href="{% url 'builders:edit' builder.pk %}" class="action-btn">Editar</a>
+                  <form method="post"
+                        action="{% url 'builders:delete' builder.pk %}"
+                        class="action-inline-form"
+                        data-confirm="Tem certeza que deseja excluir a construtora {{ builder.name }}?"
+                        data-confirm-title="Excluir construtora"
+                        data-confirm-btn="Excluir">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit"
+                            class="action-btn action-btn-icon action-btn-danger"
+                            title="Excluir construtora"
+                            aria-label="Excluir construtora {{ builder.name }}">
+                      <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M2.5 4.2h11"></path>
+                        <path d="M6 4.2V2.8a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4"></path>
+                        <path d="M4.2 4.2l.7 8.5a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.7-8.5"></path>
+                        <path d="M6.7 7v4"></path>
+                        <path d="M9.3 7v4"></path>
+                      </svg>
+                    </button>
+                  </form>
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p class="page-subtitle">Nenhuma construtora cadastrada ainda.</p>
+  {% endif %}
+</div>
+{% endblock %}
