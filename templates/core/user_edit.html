@@ -1,0 +1,52 @@
+{% extends 'base.html' %}
+
+{% block title %}Editar Usuário — Prumo.OS{% endblock %}
+{% block topbar_title %}Editar Usuário{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1>Editar Usuário: {% if target_user.profile %}{{ target_user.profile.code }} - {% endif %}{{ target_user.username }}</h1>
+    <p class="page-subtitle">Atualize o ID, nome de usuário, senha ou status de acesso.</p>
+  </div>
+  <a href="{% url 'core:users' %}" class="btn">Voltar</a>
+</div>
+
+<form method="post" class="card" autocomplete="off">
+  {% csrf_token %}
+  {% if form.errors %}
+    <div class="alert alert-error" style="margin-bottom:14px;">
+      {% for field, errs in form.errors.items %}
+        {% for err in errs %}<div>{{ err }}</div>{% endfor %}
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <div class="form-grid-3">
+    <div class="form-group">
+      <label for="{{ form.code.id_for_label }}">ID <span class="req-star">*</span></label>
+      {{ form.code }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.username.id_for_label }}">Usuário <span class="req-star">*</span></label>
+      {{ form.username }}
+    </div>
+    <div class="form-group">
+      <label for="{{ form.password.id_for_label }}">Nova Senha (opcional)</label>
+      {{ form.password }}
+    </div>
+  </div>
+
+  <div class="form-group" style="margin-top:8px;">
+    <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
+      {{ form.is_active }}
+      <span>Usuário ativo (pode acessar o sistema)</span>
+    </label>
+  </div>
+
+  <div class="actions-row" style="margin-top:16px;">
+    <button type="submit" class="btn btn-primary">Salvar Alterações</button>
+    <a href="{% url 'core:users' %}" class="btn">Cancelar</a>
+  </div>
+</form>
+{% endblock %}

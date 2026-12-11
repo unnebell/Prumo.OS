@@ -58,6 +58,55 @@ class CreateUserForm(forms.Form):
         return username
 
 
+class EditUserForm(forms.Form):
+    code = forms.CharField(
+        label='ID',
+        max_length=10,
+        widget=forms.TextInput(attrs={'placeholder': 'Ex: 04'}),
+    )
+    username = forms.CharField(
+        label='Usuário',
+        max_length=150,
+        widget=forms.TextInput(attrs={'placeholder': 'Nome de usuário'}),
+    )
+    password = forms.CharField(
+        label='Nova Senha (opcional)',
+        min_length=4,
+        required=False,
+        widget=forms.PasswordInput(attrs={'placeholder': 'Deixe em branco para manter a atual'}),
+    )
+    is_active = forms.BooleanField(
+        label='Usuário ativo',
+        required=False,
+    )
+
+    def __init__(self, *args, instance_user=None, **kwargs):
+        self.instance_user = instance_user
+        super().__init__(*args, **kwargs)
+
+    def clean_code(self):
+        code = (self.cleaned_data.get('code') or '').strip()
+        if not code:
+            raise forms.ValidationError('Informe um ID.')
+        qs = UserProfile.objects.filter(code=code)
+        if self.instance_user is not None:
+            qs = qs.exclude(user=self.instance_user)
+        if qs.exists():
+            raise forms.ValidationError('Este ID já está em uso.')
+        return code
+
+    def clean_username(self):
+        username = (self.cleaned_data.get('username') or '').strip()
+        if not username:
+            raise forms.ValidationError('Informe o nome de usuário.')
+        qs = User.objects.filter(username__iexact=username)
+        if self.instance_user is not None:
+            qs = qs.exclude(pk=self.instance_user.pk)
+        if qs.exists():
+            raise forms.ValidationError('Este usuário já existe.')
+        return username
+
+
 class CompanySettingsForm(forms.ModelForm):
     class Meta:
         model = CompanySettings

@@ -7,10 +7,11 @@ from proposals.models import NormPreset
 User = get_user_model()
 
 FIXED_USERS_DATA = [
-    ('00', 'Silvio', '@Silvio2026', True),
-    ('01', 'Marcilene', '@Marcilene2026', False),
-    ('02', 'Kauã', '@Kauã2026', False),
-    ('03', 'Solange', '@Solange2026', False),
+    ('00', 'admin', '@Admin2026', True),
+    ('01', 'Silvio', '@Silvio2026', False),
+    ('02', 'Marcilene', '@Marcilene2026', False),
+    ('03', 'Kauã', '@Kauã2026', False),
+    ('04', 'Solange', '@Solange2026', False),
 ]
 
 

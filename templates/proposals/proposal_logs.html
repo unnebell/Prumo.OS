@@ -10,6 +10,16 @@
     <p class="page-subtitle">Histórico de quem criou, atualizou, duplicou ou excluiu cada proposta.</p>
   </div>
   <div class="actions-row">
+    {% if request.user.is_superuser and logs %}
+      <form method="post"
+            action="{% url 'proposals:logs_clear' %}"
+            data-confirm="Tem certeza que deseja limpar todo o histórico de logs? Esta ação não pode ser desfeita."
+            data-confirm-title="Limpar logs de atividades"
+            data-confirm-btn="Limpar Logs">
+        {% csrf_token %}
+        <button type="submit" class="btn btn-danger">Limpar Logs</button>
+      </form>
+    {% endif %}
     <a href="{% url 'proposals:list' %}" class="btn">Ver Propostas</a>
   </div>
 </div>

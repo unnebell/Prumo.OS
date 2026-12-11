@@ -11,34 +11,36 @@
   </div>
 </div>
 
-<div class="card">
-  <h2 class="card-title">Adicionar Novo Usuário</h2>
-  {% if form.errors %}
-    <div class="alert alert-error" style="margin-bottom:14px;">
-      {% for field, errs in form.errors.items %}
-        {% for err in errs %}<div>{{ err }}</div>{% endfor %}
-      {% endfor %}
-    </div>
-  {% endif %}
-  <form method="post" class="form-grid-4">
-    {% csrf_token %}
-    <div class="form-group">
-      <label for="{{ form.code.id_for_label }}">ID</label>
-      {{ form.code }}
-    </div>
-    <div class="form-group">
-      <label for="{{ form.username.id_for_label }}">Usuário</label>
-      {{ form.username }}
-    </div>
-    <div class="form-group">
-      <label for="{{ form.password.id_for_label }}">Senha</label>
-      {{ form.password }}
-    </div>
-    <div class="form-group">
-      <button type="submit" class="btn btn-primary">+ Adicionar Usuário</button>
-    </div>
-  </form>
-</div>
+{% if request.user.is_superuser %}
+  <div class="card">
+    <h2 class="card-title">Adicionar Novo Usuário</h2>
+    {% if form.errors %}
+      <div class="alert alert-error" style="margin-bottom:14px;">
+        {% for field, errs in form.errors.items %}
+          {% for err in errs %}<div>{{ err }}</div>{% endfor %}
+        {% endfor %}
+      </div>
+    {% endif %}
+    <form method="post" class="form-grid-4" autocomplete="off">
+      {% csrf_token %}
+      <div class="form-group">
+        <label for="{{ form.code.id_for_label }}">ID</label>
+        {{ form.code }}
+      </div>
+      <div class="form-group">
+        <label for="{{ form.username.id_for_label }}">Usuário</label>
+        {{ form.username }}
+      </div>
+      <div class="form-group">
+        <label for="{{ form.password.id_for_label }}">Senha</label>
+        {{ form.password }}
+      </div>
+      <div class="form-group">
+        <button type="submit" class="btn btn-primary">+ Adicionar Usuário</button>
+      </div>
+    </form>
+  </div>
+{% endif %}
 
 <div class="card">
   <h2 class="card-title">Usuários Cadastrados ({{ users|length }})</h2>
@@ -48,8 +50,12 @@
         <tr>
           <th>ID</th>
           <th>Usuário</th>
+          <th>Status</th>
           <th>Propostas Criadas</th>
           <th>Último Acesso</th>
+          {% if request.user.is_superuser %}
+            <th class="col-actions">Ações</th>
+          {% endif %}
         </tr>
       </thead>
       <tbody>
@@ -58,12 +64,51 @@
             <td><strong>{{ u.profile.code|default:"-" }}</strong></td>
             <td>
               {{ u.username }}
+              {% if u.is_superuser %}
+                <span class="badge badge-sent" style="margin-left:6px;">Admin</span>
+              {% endif %}
               {% if u.pk == request.user.pk %}
                 <span class="badge badge-approved" style="margin-left:6px;">Você</span>
               {% endif %}
             </td>
+            <td>
+              {% if u.is_active %}
+                <span class="badge badge-approved">Ativo</span>
+              {% else %}
+                <span class="badge badge-rejected">Inativo</span>
+              {% endif %}
+            </td>
             <td><span class="badge">{{ u.proposals_created }}</span></td>
             <td>{{ u.last_login|date:"d/m/Y H:i"|default:"Nunca acessou" }}</td>
+            {% if request.user.is_superuser %}
+              <td class="col-actions">
+                <div class="proposal-actions">
+                  <a href="{% url 'core:user_edit' u.pk %}" class="action-btn">Editar</a>
+                  {% if u.pk != request.user.pk and not u.is_superuser %}
+                    <form method="post"
+                          action="{% url 'core:user_delete' u.pk %}"
+                          class="action-inline-form"
+                          data-confirm="Tem certeza que deseja excluir o usuário {% if u.profile %}{{ u.profile.code }} - {% endif %}{{ u.username }}?"
+                          data-confirm-title="Excluir usuário"
+                          data-confirm-btn="Excluir">
+                      {% csrf_token %}
+                      <button type="submit"
+                              class="action-btn action-btn-icon action-btn-danger"
+                              title="Excluir usuário"
+                              aria-label="Excluir usuário {{ u.username }}">
+                        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M2.5 4.2h11"></path>
+                          <path d="M6 4.2V2.8a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4"></path>
+                          <path d="M4.2 4.2l.7 8.5a1.2 1.2 0 0 0 1.2 1.1h3.8a1.2 1.2 0 0 0 1.2-1.1l.7-8.5"></path>
+                          <path d="M6.7 7v4"></path>
+                          <path d="M9.3 7v4"></path>
+                        </svg>
+                      </button>
+                    </form>
+                  {% endif %}
+                </div>
+              </td>
+            {% endif %}
           </tr>
         {% endfor %}
       </tbody>
